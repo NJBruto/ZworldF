@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>ZWORLDF — Zombie Survival</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090c09'/%3E%3Ccircle cx='16' cy='14' r='7' fill='%2384ff6a'/%3E%3Ccircle cx='13' cy='13' r='1.7' fill='%23090c09'/%3E%3Ccircle cx='19' cy='13' r='1.7' fill='%23090c09'/%3E%3Crect x='11' y='22' width='10' height='3' fill='%2384ff6a'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <canvas id="minimap" width="380" height="380" aria-label="Map"></canvas>
+    <div class="hud-left">
+      <div class="hp-row">
+        <div class="hp-bar"><i id="hp-fill"></i></div>
+        <span id="hp-text">100</span>
+      </div>
+      <div class="wave-row"><span id="wave-text">WAVE 0</span><span id="alive-text">0 LEFT</span></div>
+      <div id="stance" class="hidden">CROUCHED · QUIET</div>
+    </div>
+    <div class="hud-right">
+      <div class="gun-wrap"><canvas id="gun-fig" width="440" height="180" aria-label="Current weapon"></canvas></div>
+      <div class="ammo-row"><span id="ammo-mag">12</span><span class="slash">/</span><span id="ammo-res">∞</span></div>
+      <div id="weapon-text">PISTOL</div>
+    </div>
+    <div class="hud-top">
+      <div id="score-text">0</div>
+      <div id="kills-text">0 KILLS</div>
+    </div>
+    <div id="interact" class="hidden">
+      <div class="int-row"><b id="int-key">F</b><span id="int-text">HOLD TO ENTER</span></div>
+      <div class="int-bar"><i id="int-fill"></i></div>
+    </div>
+    <div id="reload-hint" class="hidden">RELOADING</div>
+    <div id="wave-banner" class="hidden"></div>
+    <div id="link-badge" class="badge">NO CONTROLLER</div>
+    <div id="fps" class="hidden">60 FPS</div>
+  </div>
+
+  <!-- corner QR: only used mid-run for re-pairing if the device drops -->
+  <div id="qr-panel" class="collapsed">
+    <div class="qr-title">SCAN TO PAIR</div>
+    <div class="qr-frame"><img id="qr-img" alt="Controller QR code" /></div>
+    <div class="qr-code" id="room-code">-----</div>
+    <div class="qr-status" id="qr-status">waiting for device…</div>
+    <div class="qr-url" id="qr-url"></div>
+  </div>
+
+  <!-- ============================================================ HOME -->
+  <div id="home" class="overlay">
+    <div class="logo">ZWORLDF</div>
+    <div class="tagline">ZOMBIE SURVIVAL</div>
+    <div class="home-best">BEST SCORE <b id="home-best">0</b></div>
+    <nav class="home-menu" aria-label="Main menu">
+      <button id="btn-single" class="menu-btn primary" type="button">
+        <span class="menu-k">PLAY</span>
+        <b>SINGLE PLAYER</b>
+      </button>
+      <button id="btn-multi" class="menu-btn locked" type="button" disabled aria-disabled="true">
+        <span class="menu-k">SOON</span>
+        <b>MULTIPLAYER</b>
+        <em>COMING SOON</em>
+      </button>
+      <button id="btn-settings" class="menu-btn" type="button">
+        <span class="menu-k">OPTS</span>
+        <b>SETTINGS</b>
+      </button>
+    </nav>
+    <nav class="home-extra" aria-label="Map">
+      <button id="home-map" class="ghost-btn" type="button">OPEN MAP</button>
+    </nav>
+    <div class="home-foot">PHONE CONTROLLER · SCAN · VERIFY · PLAY</div>
+  </div>
+
+  <!-- ============================================================ PAIR -->
+  <div id="pair" class="overlay hidden">
+    <div class="pair-head">
+      <div class="pair-title">PAIR YOUR DEVICE</div>
+      <div class="pair-sub">SCAN THE QR · CONNECT THE PHONE · ENTER THE CODE</div>
+    </div>
+    <div class="pair-body">
+      <div class="pair-qr">
+        <div class="qr-frame"><img id="pair-qr-img" alt="Controller QR code" /></div>
+        <div class="pair-room">ROOM <b id="pair-room">------</b></div>
+        <button id="pair-keyboard" class="kbd-btn" type="button">PLAY WITH KEYBOARD</button>
+      </div>
+      <div class="pair-side">
+        <div class="pair-step"><i>1</i><span>Scan the QR code with your phone</span></div>
+        <div class="pair-step"><i>2</i><span>Tap the phone screen to connect</span></div>
+        <div class="pair-step"><i>3</i><span>Type the 4-character code on your phone</span></div>
+        <div class="pair-code-wrap">
+          <div class="pair-code-lbl">VERIFICATION CODE</div>
+          <div class="pair-code" id="pair-code" aria-label="Verification code"><span>·</span><span>·</span><span>·</span><span>·</span></div>
+        </div>
+        <div class="pair-status" id="pair-status">WAITING FOR A DEVICE TO SCAN…</div>
+        <div class="pair-actions">
+          <button id="pair-back" class="ghost-btn" type="button">BACK</button>
+          <button id="pair-continue" class="big-btn" type="button" disabled>CONTINUE</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ SETTINGS -->
+  <div id="settings" class="overlay hidden">
+    <div class="panel">
+      <div class="panel-title">SETTINGS</div>
+      <label class="set-row">
+        <span>MASTER VOLUME</span>
+        <input id="set-vol" type="range" min="0" max="100" step="5" />
+        <b id="set-vol-val">70</b>
+      </label>
+      <label class="set-row">
+        <span>SCREEN SHAKE</span>
+        <input id="set-shake" type="checkbox" />
+        <b id="set-shake-val">ON</b>
+      </label>
+      <label class="set-row">
+        <span>FPS COUNTER</span>
+        <input id="set-fps" type="checkbox" />
+        <b id="set-fps-val">OFF</b>
+      </label>
+      <div class="set-row static">
+        <span>BEST SCORE</span>
+        <b id="set-best">0</b>
+      </div>
+      <div class="set-actions">
+        <button id="set-reset" class="ghost-btn" type="button">RESET BEST</button>
+        <button id="set-back" class="big-btn" type="button">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ READY -->
+  <div id="start" class="overlay hidden">
+    <div class="logo">ZWORLDF</div>
+    <div class="tagline">ZOMBIE SURVIVAL</div>
+    <p class="start-msg" id="start-msg">Device verified — press ✕ on the controller to begin</p>
+    <button id="start-btn" class="big-btn" type="button">START</button>
+    <div class="keys">PAD&nbsp;&nbsp;L-stick / D-pad move · R-stick aim &amp; fire · R2 fire · L2 or ○ dash · □ reload · L1 / R1 or △ swap weapon · ✕ start · ≡ pause · F / R3 interact (hold) · C / L3 crouch · M / touchpad map · Q toggle QR<br>KEYS&nbsp;&nbsp;WASD move · mouse aim &amp; fire · R reload · SPACE dash · TAB / 1-4 weapon · F interact (hold) · C crouch · M map · P pause · ENTER start</div>
+  </div>
+
+  <!-- ============================================================ DEAD -->
+  <div id="dead" class="overlay hidden">
+    <div class="dead-title">YOU DIED</div>
+    <div class="dead-stats" id="dead-stats"></div>
+    <div class="pair-actions">
+      <button id="dead-home" class="ghost-btn" type="button">MENU</button>
+      <button id="restart-btn" class="big-btn" type="button">TRY AGAIN</button>
+    </div>
+  </div>
+
+  <!-- ============================================================ PAUSED -->
+  <div id="paused" class="overlay hidden">
+    <div class="dead-title">PAUSED</div>
+    <p class="start-msg" id="pause-msg">Press ✕ on the controller (or P / Enter) to resume</p>
+    <div class="pause-actions">
+      <button id="pause-map" class="ghost-btn" type="button">MAP</button>
+      <button id="pause-home" class="ghost-btn" type="button">QUIT TO MENU</button>
+    </div>
+  </div>
+
+  <!-- ============================================================ DISCONNECTED / RECONNECT -->
+  <div id="disc" class="overlay hidden">
+    <div class="pair-head">
+      <div class="pair-title">CONTROLLER DISCONNECTED</div>
+      <div class="pair-sub">GAME PAUSED · RECONNECT A DEVICE WITH THE NEW CODE</div>
+    </div>
+    <div class="pair-body">
+      <div class="pair-qr">
+        <div class="qr-frame"><img id="disc-qr-img" alt="Controller QR code" /></div>
+        <div class="pair-room">ROOM <b id="disc-room">------</b></div>
+      </div>
+      <div class="pair-side">
+        <div class="pair-step"><i>1</i><span>Scan the QR code with your phone</span></div>
+        <div class="pair-step"><i>2</i><span>Tap the phone screen to connect</span></div>
+        <div class="pair-step"><i>3</i><span>Enter the new 4-character code below</span></div>
+        <div class="pair-code-wrap">
+          <div class="pair-code-lbl">NEW VERIFICATION CODE</div>
+          <div class="pair-code" id="disc-code" aria-label="New verification code"><span>·</span><span>·</span><span>·</span><span>·</span></div>
+        </div>
+        <div class="pair-status" id="disc-status">WAITING FOR A DEVICE TO SCAN…</div>
+        <div class="pair-actions">
+          <button id="disc-home" class="ghost-btn" type="button">QUIT TO MENU</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ MAP -->
+  <div id="map" class="overlay hidden">
+    <div class="map-head">
+      <div class="map-title">MAP</div>
+      <div class="map-sub" id="map-sub">UNEXPLORED PARTS STAY DARK · MARK A DIRECTION</div>
+    </div>
+    <div class="map-wrap">
+      <canvas id="map-canvas" width="1600" height="1000" aria-label="World map"></canvas>
+      <div class="map-legend">
+        <span><i class="lg-you"></i>YOU</span>
+        <span><i class="lg-known"></i>WAYPOINT</span>
+        <span><i class="lg-dark"></i>MARK (UNDISCOVERED)</span>
+        <span><i class="lg-house"></i>BUILDING</span>
+      </div>
+    </div>
+    <div class="map-hint" id="map-hint">STICK / WASD — MOVE CROSSHAIR · ✕ / F / ENTER / CLICK — SET WAYPOINT · □ / R — REMOVE · ○ / ESC — CLOSE</div>
+    <div class="map-actions">
+      <button id="map-remove" class="ghost-btn" type="button">REMOVE WAYPOINT</button>
+      <button id="map-close" class="big-btn" type="button">CLOSE</button>
+    </div>
+  </div>
+
+  <div id="fade" aria-hidden="true"></div>
+
+  <script src="/__lr.js"></script>
+  <script src="/js/game.js"></script>
+</body>
+</html>

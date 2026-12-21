@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#060807" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="screen-orientation" content="landscape" />
+<title>ZWORLDF — Controller</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090c09'/%3E%3Crect x='3' y='10' width='26' height='13' rx='6.5' fill='%2384ff6a'/%3E%3Ccircle cx='10' cy='15.5' r='2' fill='%23090c09'/%3E%3Ccircle cx='22' cy='17.5' r='2' fill='%23090c09'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/css/controller.css" />
+</head>
+<body>
+<div id="pad">
+
+  <!-- controller shell -->
+  <svg class="shell" viewBox="0 0 900 480" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="shellGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#1d261e" />
+        <stop offset="0.45" stop-color="#111813" />
+        <stop offset="1" stop-color="#070a08" />
+      </linearGradient>
+      <radialGradient id="shellGlow" cx="50%" cy="10%" r="62%">
+        <stop offset="0" stop-color="rgba(132,255,106,0.14)" />
+        <stop offset="1" stop-color="rgba(132,255,106,0)" />
+      </radialGradient>
+    </defs>
+    <path class="shell-body" d="M450 30 C 340 30 250 42 178 56 C 96 72 48 122 44 214 C 40 306 74 402 114 438 C 146 464 200 462 230 424 C 262 384 290 318 344 300 C 392 284 508 284 556 300 C 610 318 638 384 670 424 C 700 462 754 464 786 438 C 826 402 860 306 856 214 C 852 122 804 72 722 56 C 650 42 560 30 450 30 Z" />
+    <path class="shell-glow" d="M450 30 C 340 30 250 42 178 56 C 96 72 48 122 44 214 C 40 306 74 402 114 438 C 146 464 200 462 230 424 C 262 384 290 318 344 300 C 392 284 508 284 556 300 C 610 318 638 384 670 424 C 700 462 754 464 786 438 C 826 402 860 306 856 214 C 852 122 804 72 722 56 C 650 42 560 30 450 30 Z" />
+  </svg>
+
+  <!-- connection strip -->
+  <div id="topbar">
+    <span id="link"><i id="dot"></i><span id="link-text">connecting…</span></span>
+    <span class="sep">·</span>
+    <span>ROOM <b id="room">----</b></span>
+    <span class="sep">·</span>
+    <span id="latency">— ms</span>
+    <span class="sep">·</span>
+    <span id="haptic-tag">HAPTICS ON</span>
+  </div>
+
+  <!-- touchpad mirrors the game state -->
+  <div id="touchpad">
+    <div class="tp-hp">
+      <span class="tp-lbl">HP</span>
+      <div class="tp-bar"><i id="hp-fill"></i></div>
+      <b id="s-hp">100</b>
+    </div>
+    <div class="tp-stats">
+      <div><b id="s-ammo">12</b><span>AMMO</span></div>
+      <div><b id="s-wave">0</b><span>WAVE</span></div>
+      <div><b id="s-score">0</b><span>SCORE</span></div>
+    </div>
+  </div>
+
+  <!-- centre buttons -->
+  <div id="center-row">
+    <button class="mini" id="btnCreate" type="button" aria-label="Toggle haptics"><span>⧉</span><small>HAPTICS</small></button>
+    <button class="mini ps" id="btnPs" type="button" aria-label="Toggle fullscreen"><span>PS</span><small>SCREEN</small></button>
+    <button class="mini" id="btnOptions" type="button" aria-label="Pause"><span>≡</span><small>PAUSE</small></button>
+  </div>
+
+  <!-- left wing -->
+  <button class="trigger l" id="btnL2" type="button"><b>L2</b><small>DASH</small></button>
+  <button class="bumper l" id="btnL1" type="button"><b>L1</b><small>WPN ◀</small></button>
+
+  <div id="dpad">
+    <button class="dbtn up" type="button" data-dir="up" aria-label="Move up">▲</button>
+    <button class="dbtn right" type="button" data-dir="right" aria-label="Move right">▶</button>
+    <button class="dbtn down" type="button" data-dir="down" aria-label="Move down">▼</button>
+    <button class="dbtn left" type="button" data-dir="left" aria-label="Move left">◀</button>
+    <span class="cap">D-PAD MOVE</span>
+  </div>
+
+  <div class="stick" id="stickL">
+    <div class="ring"></div>
+    <div class="knob"></div>
+    <span class="cap">MOVE</span>
+  </div>
+
+  <!-- right wing -->
+  <button class="trigger r" id="btnR2" type="button"><b>R2</b><small>FIRE</small></button>
+  <button class="bumper r" id="btnR1" type="button"><b>R1</b><small>WPN ▶</small></button>
+
+  <div id="face">
+    <button class="fbtn tri" id="btnTri" type="button"><span>△</span><small>SWAP</small></button>
+    <button class="fbtn cir" id="btnCir" type="button"><span>○</span><small>DASH</small></button>
+    <button class="fbtn cro" id="btnCro" type="button"><span>✕</span><small>START</small></button>
+    <button class="fbtn sqr" id="btnSqr" type="button"><span>□</span><small>RELOAD</small></button>
+  </div>
+
+  <div class="stick" id="stickR">
+    <div class="ring"></div>
+    <div class="knob"></div>
+    <span class="cap">AIM · FIRE</span>
+  </div>
+
+  <!-- portrait hint -->
+  <div id="rotate">
+    <div class="rot-phone"><i></i></div>
+    <div class="rot-title">ROTATE YOUR PHONE</div>
+    <div class="rot-sub">Hold it sideways to use the controller</div>
+  </div>
+
+  <!-- connect + verification gate -->
+  <div id="gate">
+    <div class="gate-inner">
+      <div class="gate-logo">ZWORLDF</div>
+      <div class="gate-sub">DUALSENSE-STYLE CONTROLLER</div>
+      <div class="gate-msg" id="gate-msg">Tap anywhere to connect</div>
+      <div class="gate-room" id="gate-room"></div>
+
+      <div id="gate-verify" class="hidden">
+        <div class="verify-lbl">ENTER THE 4-CHARACTER CODE FROM THE GAME SCREEN</div>
+        <div class="verify-row">
+          <div class="code-row" id="code-row"><i></i><i></i><i></i><i></i></div>
+          <input
+            id="code-input"
+            class="code-input"
+            type="text"
+            inputmode="text"
+            maxlength="4"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            aria-label="4-character verification code"
+          />
+        </div>
+        <div class="verify-msg" id="verify-msg">CODE IS SHOWN ON THE GAME SCREEN</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/__lr.js"></script>
+<script src="/js/controller.js"></script>
+</body>
+</html>
