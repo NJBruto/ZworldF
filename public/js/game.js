@@ -180,9 +180,9 @@
   };
 
   const ZTYPES = {
-    walker: { hp: 58, speed: 62, radius: 15, dmg: 9, color: '#5d7a4a', eye: '#ff5a3c', score: 10, atk: 1.0 },
-    runner: { hp: 36, speed: 152, radius: 12, dmg: 6, color: '#8a7a42', eye: '#ffb03c', score: 16, atk: 0.72 },
-    brute: { hp: 300, speed: 50, radius: 26, dmg: 24, color: '#4a6a58', eye: '#ff2f2f', score: 55, atk: 1.5 },
+    walker: { hp: 58, speed: 62, radius: 15, dmg: 9, color: '#5d7a4a', eye: '#ff5a3c', score: 10, atk: 1.0, view: 300, cone: 1.05 },
+    runner: { hp: 36, speed: 152, radius: 12, dmg: 6, color: '#8a7a42', eye: '#ffb03c', score: 16, atk: 0.72, view: 380, cone: 1.3 },
+    brute: { hp: 300, speed: 50, radius: 26, dmg: 24, color: '#4a6a58', eye: '#ff2f2f', score: 55, atk: 1.5, view: 280, cone: 0.95 },
   };
 
   // ------------------------------------------------------------------ state
@@ -210,6 +210,8 @@
     buildings: [], // outside landmarks (each owns a generated interior)
     scene: { kind: 'outside', b: null },
     outside: null, // stashed outside scene bundle
+    nav: null, // active navigation grid for zombie pathfinding
+    stepNoiseT: 0,
     bounds: { w: WORLD_W, h: WORLD_H },
     map: null, // { explored: Uint8Array, waypoint: {x,y}|null }
     focus: null, // current interaction target
@@ -278,6 +280,7 @@
     mapWasPlaying: false,
     mapCursor: { x: WORLD_W / 2, y: WORLD_H / 2 },
     busy: false, // scene transition fade in progress
+    interactLatch: false, // interact must be released after a transition before another hold starts
   };
 
   // ------------------------------------------------------------------ audio
@@ -593,6 +596,7 @@
   function enterDisconnectPause() {
     if (S.kiosk || S.keyboard) return;
     if (G.mode !== 'playing' && G.mode !== 'paused') return;
+    if (S.mapOpen) closeMap(true);
     if (G.mode === 'playing') {
       G.mode = 'paused';
       const p = G.player;
@@ -610,6 +614,7 @@
       Audio2.tone(180, 0.2, 0.12, 'sine', 0.7);
     }
     G.disc = true;
+    clearMenuFocus();
     ui.paused.classList.add('hidden');
     ui.disc.classList.remove('hidden');
     updateQrPanel();
@@ -620,9 +625,10 @@
     if (!G.disc) return;
     // a device verified again: keep the run frozen until the player presses resume
     G.disc = false;
+    clearMenuFocus();
     ui.disc.classList.add('hidden');
     if (G.mode === 'paused') {
-      ui.pauseMsg.textContent = 'Device reconnected — press ✕ on the controller (or P / Enter) to resume';
+      ui.pauseMsg.textContent = 'Device reconnected — press ✕ (or P / Enter) to resume';
       ui.paused.classList.remove('hidden');
       const p = G.player;
       if (p) {
@@ -649,6 +655,8 @@
   }
 
   function showScreen(name) {
+    if (S.mapOpen) closeMap(true);
+    clearMenuFocus();
     S.screen = name;
     if (name !== 'pair') S.advanced = false;
     const browsing = name === 'home' || name === 'pair' || name === 'settings';
@@ -679,6 +687,7 @@
   function quitToMenu() {
     G.mode = 'ready';
     S.keyboard = false;
+    S.kiosk = false;
     resetRun();
     showScreen('home');
     updateLinkBadge();
@@ -726,9 +735,10 @@
     if (k === '2') selectWeapon('smg');
     if (k === '3') selectWeapon('shotgun');
     if (k === '4') selectWeapon('rifle');
-    if (k === 'enter') {
-      if (S.mapOpen) ctrl.interactKey = true; // place waypoint from the keyboard
-      else if (G.mode === 'paused') ctrl.pause = true;
+    if (k === 'enter' || k === ' ') {
+      // on the map Enter places a waypoint; everywhere else it confirms (or resumes when
+      // nothing is highlighted) — handled by updateMenus for every menu/overlay
+      if (S.mapOpen) ctrl.interactKey = true;
       else ctrl.start = true;
     }
   });
@@ -759,7 +769,7 @@
     mx: 0, my: 0, ax: 0, ay: 0, fire: false, reload: false, dash: false, start: false, pause: false, weapon: 0,
     interact: false, crouch: false, map: false, connected: false,
   };
-  const padHeld = { l3: false, touch: false };
+  const padHeld = { l3: false, touch: false, cross: false, opt: false };
 
   function pollGamepad() {
     pad.reload = false;
@@ -785,6 +795,8 @@
       pad.fire = false;
       padHeld.l3 = false;
       padHeld.touch = false;
+      padHeld.cross = false;
+      padHeld.opt = false;
       return;
     }
     const dz = (v) => (Math.abs(v) < 0.16 ? 0 : v);
@@ -805,8 +817,12 @@
     pad.fire = btn(7); // R2
     if (btn(2)) pad.reload = true; // square
     if (btn(1) || btn(6)) pad.dash = true; // circle / L2
-    if (btn(0)) pad.start = true; // cross
-    if (btn(9) || btn(8)) pad.pause = true; // options / create
+    const cross = btn(0); // cross: edge-triggered so holding it cannot repeat a menu action
+    if (cross && !padHeld.cross) pad.start = true;
+    padHeld.cross = cross;
+    const opt = btn(9) || btn(8); // options / create
+    if (opt && !padHeld.opt) pad.pause = true;
+    padHeld.opt = opt;
     if (btn(5)) pad.weapon = 1; // R1
     else if (btn(4)) pad.weapon = -1; // L1
     pad.interact = btn(11); // R3 hold: interact
@@ -948,6 +964,7 @@
       hp, maxHp: hp, speed: t.speed, radius: t.radius, dmg: t.dmg, color: t.color, eye: t.eye, score: t.score,
       atkCd: rand(0, 0.6), angle: rand(0, TAU), wob: rand(0, TAU), flash: 0, knockX: 0, knockY: 0,
       stealth: true, home: { x, y }, alertT: 0, wanderT: rand(0.4, 3), wanderA: rand(0, TAU), wanderR: rand(40, 110),
+      lastX: x, lastY: y, path: null, pathIdx: 0, repathT: 0, goalX: 0, goalY: 0, stuckT: 0,
     };
   }
 
@@ -1050,6 +1067,7 @@
 
     return {
       w, h, walls, containers, exit, entry, zombies: zs, obstacles: [], decor, decals: [], pickups: [], visited: false,
+      nav: buildNavGrid({ w, h }, walls, [], 46, 15),
     };
   }
 
@@ -1145,10 +1163,14 @@
     G.map = { explored: new Uint8Array(MAP_COLS * MAP_ROWS), waypoint: null };
     revealAt(cx, cy, 430);
 
+    // navigation grid for zombie pathfinding around buildings and street props
+    const nav = buildNavGrid({ w: WORLD_W, h: WORLD_H }, G.walls, G.obstacles, 80, 22);
+    G.nav = nav;
+
     // stash the outside scene bundle; active arrays already point at it
     G.outside = {
       zombies: G.zombies, walls: G.walls, obstacles: G.obstacles, decor: G.decor,
-      decals: G.decals, containers: G.containers, pickups: G.pickups,
+      decals: G.decals, containers: G.containers, pickups: G.pickups, nav,
     };
   }
 
@@ -1217,6 +1239,9 @@
       muzzle: 0,
       kick: 0,
       walk: 0,
+      crouch: false,
+      outsideX: WORLD_W / 2,
+      outsideY: WORLD_H / 2,
     };
   }
 
@@ -1232,22 +1257,21 @@
     G.intermission = 1.2;
     G.kills = 0;
     G.score = 0;
-    G.zombies = [];
-    G.bullets = [];
-    G.particles = [];
-    G.decals = [];
-    G.pickups = [];
-    G.texts = [];
     G.shake = 0;
     G.hurt = 0;
     G.player = newPlayer();
     G.cam.x = G.player.x;
     G.cam.y = G.player.y;
+    if (S.mapOpen) closeMap(true);
+    clearMenuFocus();
+    S.busy = false;
+    ui.fade.classList.remove('on');
     buildWorld();
     ui.dead.classList.add('hidden');
     ui.paused.classList.add('hidden');
     ui.disc.classList.add('hidden');
     ui.hud.classList.add('hidden');
+    ui.minimap.classList.add('hidden');
   }
 
   function startRun() {
@@ -1256,6 +1280,7 @@
     if (G.mode === 'dead' || !G.player) resetRun();
     G.mode = 'playing';
     G.disc = false;
+    clearMenuFocus();
     S.screen = 'play';
     S.qrManual = false;
     ui.home.classList.add('hidden');
@@ -1266,6 +1291,7 @@
     ui.paused.classList.add('hidden');
     ui.disc.classList.add('hidden');
     ui.hud.classList.remove('hidden');
+    ui.minimap.classList.remove('hidden');
     updateQrPanel();
     updateLinkBadge();
     if (!G.wave) nextWave();
@@ -1285,11 +1311,16 @@
   ui.pauseHome.addEventListener('click', quitToMenu);
   ui.discHome.addEventListener('click', quitToMenu);
   ui.deadHome.addEventListener('click', quitToMenu);
+  ui.homeMap.addEventListener('click', () => openMap());
+  ui.pauseMap.addEventListener('click', () => openMap());
+  ui.mapClose.addEventListener('click', () => closeMap());
+  ui.mapRemove.addEventListener('click', () => removeWaypoint());
 
   // home / pairing / settings
   ui.btnSingle.addEventListener('click', () => {
     Audio2.resume();
     S.keyboard = false;
+    S.kiosk = false;
     showScreen('pair');
   });
 
@@ -1344,6 +1375,14 @@
           break;
         }
       }
+      if (!blocked) {
+        for (const b of G.buildings) {
+          if (rectContains(b, x, y, 70)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
       if (!blocked) return { x, y };
     }
     return { x: clamp(G.player.x + rand(-600, 600), 60, WORLD_W - 60), y: clamp(G.player.y + rand(-600, 600), 60, WORLD_H - 60) };
@@ -1367,11 +1406,25 @@
       eye: t.eye,
       score: t.score,
       atkCd: rand(0, 0.6),
-      angle: 0,
+      angle: rand(0, TAU),
       wob: rand(0, TAU),
       flash: 0,
       knockX: 0,
       knockY: 0,
+      // outside zombies start calm: they roam on their own and only chase once they notice the player
+      stealth: false,
+      home: { x: p.x, y: p.y },
+      alertT: 0,
+      lastX: p.x,
+      lastY: p.y,
+      roamT: rand(0.4, 2.8),
+      roamGoal: null,
+      path: null,
+      pathIdx: 0,
+      repathT: rand(0, 0.5),
+      goalX: 0,
+      goalY: 0,
+      stuckT: 0,
     });
   }
 
@@ -1507,6 +1560,7 @@
   }
 
   function togglePause() {
+    clearMenuFocus();
     if (G.mode === 'paused' && G.disc) {
       // disconnected pause: cannot resume until a verified device is back
       if (S.verified > 0 || S.kiosk) leaveDisconnectPause();
@@ -1514,7 +1568,9 @@
     }
     if (G.mode === 'playing' && S.screen === 'play') {
       G.mode = 'paused';
-      ui.pauseMsg.textContent = 'Press ✕ on the controller (or P / Enter) to resume';
+      G.focusHold = 0;
+      hidePrompt();
+      ui.pauseMsg.textContent = 'Press ✕ to resume — or pick an option with the D-pad and press ✕';
       ui.paused.classList.remove('hidden');
       ui.disc.classList.add('hidden');
       const p = G.player;
@@ -1591,6 +1647,7 @@
 
     Audio2.shot(w.sfx);
     fx('shot', 0.25 + w.kick / 10);
+    makeNoise(p.x, p.y, 560, 'shot'); // gunfire wakes up the whole house
 
     if (p.mag[p.weapon] === 0) startReload();
   }
@@ -1635,6 +1692,10 @@
   function die() {
     G.mode = 'dead';
     G.deadAt = performance.now();
+    clearMenuFocus();
+    hidePrompt();
+    G.focus = null;
+    G.focusHold = 0;
     G.shake = 30;
     decal(G.player.x, G.player.y, 60, 'rgba(80,8,10,0.7)');
     particles(G.player.x, G.player.y, 30, { color: '#9c1111', speed: 320, life: 0.8, size: 5 });
@@ -1686,33 +1747,1150 @@
     fx('pickup', 0.6);
   }
 
+  // ------------------------------------------------------------------ scene switching / stealth / loot
+  function stashScene() {
+    const store = G.scene.kind === 'outside' ? G.outside : G.scene.b.interior;
+    store.zombies = G.zombies;
+    store.walls = G.walls;
+    store.obstacles = G.obstacles;
+    store.decor = G.decor;
+    store.decals = G.decals;
+    store.containers = G.containers;
+    store.pickups = G.pickups;
+  }
+
+  function loadScene(store) {
+    G.zombies = store.zombies;
+    G.walls = store.walls;
+    G.obstacles = store.obstacles;
+    G.decor = store.decor;
+    G.decals = store.decals;
+    G.containers = store.containers;
+    G.pickups = store.pickups;
+  }
+
+  // push a circle out of every active wall / furniture rect
+  function collideWalls(ent) {
+    const r = ent.radius;
+    for (const w of G.walls) {
+      const nx = clamp(ent.x, w.x, w.x + w.w);
+      const ny = clamp(ent.y, w.y, w.y + w.h);
+      const dx = ent.x - nx;
+      const dy = ent.y - ny;
+      const d = Math.hypot(dx, dy);
+      if (d >= r) continue;
+      if (d > 0.001) {
+        ent.x = nx + (dx / d) * r;
+        ent.y = ny + (dy / d) * r;
+      } else {
+        const l = ent.x - w.x;
+        const rr = w.x + w.w - ent.x;
+        const t = ent.y - w.y;
+        const bb = w.y + w.h - ent.y;
+        const m = Math.min(l, rr, t, bb);
+        if (m === l) ent.x = w.x - r;
+        else if (m === rr) ent.x = w.x + w.w + r;
+        else if (m === t) ent.y = w.y - r;
+        else ent.y = w.y + w.h + r;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ navigation / pathfinding
+  // Grid built from the active scene colliders; zombies run A* over it when their target is
+  // behind a building / prop so they walk around obstacles instead of pressing against them.
+  function buildNavGrid(bounds, walls, obstacles, cell, pad) {
+    const cols = Math.ceil(bounds.w / cell);
+    const rows = Math.ceil(bounds.h / cell);
+    const walk = new Uint8Array(cols * rows);
+    const objPad = pad * 0.8;
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const x = (i + 0.5) * cell;
+        const y = (j + 0.5) * cell;
+        let ok = x > pad && y > pad && x < bounds.w - pad && y < bounds.h - pad;
+        if (ok) {
+          for (const w of walls) {
+            if (x > w.x - pad && x < w.x + w.w + pad && y > w.y - pad && y < w.y + w.h + pad) { ok = false; break; }
+          }
+        }
+        if (ok) {
+          for (const o of obstacles) {
+            const dx = x - o.x;
+            const dy = y - o.y;
+            const rr = o.r + objPad;
+            if (dx * dx + dy * dy < rr * rr) { ok = false; break; }
+          }
+        }
+        if (ok) walk[j * cols + i] = 1;
+      }
+    }
+    return { bounds, walls, obstacles, cell, pad, cols, rows, walk };
+  }
+
+  function pointBlocked(x, y, r, walls, obstacles) {
+    for (const w of walls) {
+      if (x > w.x - r && x < w.x + w.w + r && y > w.y - r && y < w.y + w.h + r) return true;
+    }
+    for (const o of obstacles) {
+      const dx = x - o.x;
+      const dy = y - o.y;
+      const rr = o.r + r;
+      if (dx * dx + dy * dy < rr * rr) return true;
+    }
+    return false;
+  }
+
+  function hasLOS(x1, y1, x2, y2, r = 8, walls = G.walls, obstacles = G.obstacles) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const d = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(d / 16));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (pointBlocked(x1 + dx * t, y1 + dy * t, r, walls, obstacles)) return false;
+    }
+    return !pointBlocked(x2, y2, r, walls, obstacles);
+  }
+
+  function nearestWalkable(nav, ci, cj, maxR = 5) {
+    ci = clamp(ci, 0, nav.cols - 1);
+    cj = clamp(cj, 0, nav.rows - 1);
+    if (nav.walk[cj * nav.cols + ci]) return cj * nav.cols + ci;
+    let best = -1;
+    let bestD = Infinity;
+    for (let r = 1; r <= maxR && best < 0; r++) {
+      for (let dj = -r; dj <= r; dj++) {
+        for (let di = -r; di <= r; di++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+          const i = ci + di;
+          const j = cj + dj;
+          if (i < 0 || j < 0 || i >= nav.cols || j >= nav.rows) continue;
+          if (!nav.walk[j * nav.cols + i]) continue;
+          const d = di * di + dj * dj;
+          if (d < bestD) { bestD = d; best = j * nav.cols + i; }
+        }
+      }
+    }
+    return best;
+  }
+
+  function findPath(nav, sx, sy, tx, ty) {
+    if (!nav) return null;
+    const { cols, rows, cell, walk } = nav;
+    const start = nearestWalkable(nav, Math.floor(sx / cell), Math.floor(sy / cell), 4);
+    const goal = nearestWalkable(nav, Math.floor(tx / cell), Math.floor(ty / cell), 6);
+    if (start < 0 || goal < 0) return null;
+    if (start === goal) return [{ x: tx, y: ty }];
+
+    const N = cols * rows;
+    const g = new Float32Array(N).fill(Infinity);
+    const from = new Int32Array(N).fill(-1);
+    const closed = new Uint8Array(N);
+    const hf = [];
+    const hi = [];
+    const push = (f, idx) => {
+      let i = hf.length;
+      hf.push(f);
+      hi.push(idx);
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (hf[p] <= hf[i]) break;
+        const tf = hf[p]; hf[p] = hf[i]; hf[i] = tf;
+        const ti = hi[p]; hi[p] = hi[i]; hi[i] = ti;
+        i = p;
+      }
+    };
+    const pop = () => {
+      const out = hi[0];
+      const lf = hf.pop();
+      const li = hi.pop();
+      if (hf.length) {
+        hf[0] = lf;
+        hi[0] = li;
+        let i = 0;
+        for (;;) {
+          const l = i * 2 + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < hf.length && hf[l] < hf[m]) m = l;
+          if (r < hf.length && hf[r] < hf[m]) m = r;
+          if (m === i) break;
+          const tf = hf[m]; hf[m] = hf[i]; hf[i] = tf;
+          const ti = hi[m]; hi[m] = hi[i]; hi[i] = ti;
+          i = m;
+        }
+      }
+      return out;
+    };
+    const gi0 = goal % cols;
+    const gj0 = (goal / cols) | 0;
+    const heur = (idx) => {
+      const dx = Math.abs((idx % cols) - gi0);
+      const dy = Math.abs(((idx / cols) | 0) - gj0);
+      return dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy);
+    };
+
+    g[start] = 0;
+    push(heur(start), start);
+    let found = false;
+    while (hf.length) {
+      const cur = pop();
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      if (cur === goal) { found = true; break; }
+      const ci = cur % cols;
+      const cj = (cur / cols) | 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const ni = ci + di;
+          const nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+          const nIdx = nj * cols + ni;
+          if (!walk[nIdx] || closed[nIdx]) continue;
+          if (di && dj && (!walk[cj * cols + ni] || !walk[nj * cols + ci])) continue; // no corner cutting
+          const step = di && dj ? Math.SQRT2 : 1;
+          const ng = g[cur] + step;
+          if (ng < g[nIdx]) {
+            g[nIdx] = ng;
+            from[nIdx] = cur;
+            push(ng + heur(nIdx), nIdx);
+          }
+        }
+      }
+    }
+    if (!found) return null;
+
+    const pts = [];
+    let c = goal;
+    let guard = 0;
+    while (c >= 0 && guard++ < N) {
+      pts.push({ x: ((c % cols) + 0.5) * cell, y: (((c / cols) | 0) + 0.5) * cell });
+      c = from[c];
+    }
+    pts.reverse(); // start cell first, goal cell last
+
+    // exact target when the last cell can see it, otherwise the goal cell center
+    const last = pts[pts.length - 1];
+    if (hasLOS(last.x, last.y, tx, ty, 9, nav.walls, nav.obstacles)) pts[pts.length - 1] = { x: tx, y: ty };
+    // drop the leading cell-center when it is behind us (we already stand inside the start cell)
+    while (pts.length > 1 && Math.hypot(pts[0].x - sx, pts[0].y - sy) < cell * 0.62) pts.shift();
+
+    // string pulling: jump straight to the farthest visible waypoint
+    const smooth = [];
+    let ax = sx;
+    let ay = sy;
+    let i = 0;
+    while (i < pts.length) {
+      let far = i;
+      for (let j = pts.length - 1; j > i; j--) {
+        if (hasLOS(ax, ay, pts[j].x, pts[j].y, 9, nav.walls, nav.obstacles)) { far = j; break; }
+      }
+      smooth.push(pts[far]);
+      ax = pts[far].x;
+      ay = pts[far].y;
+      i = far + 1;
+    }
+    return smooth;
+  }
+
+  function enterBuilding(b) {
+    if (S.busy || S.mapOpen || G.mode !== 'playing') return;
+    S.busy = true;
+    G.focus = null;
+    G.focusHold = 0;
+    ui.fade.classList.add('on');
+    Audio2.tone(170, 0.22, 0.1, 'sine', 0.62);
+    setTimeout(() => {
+      if (G.mode !== 'playing') {
+        S.busy = false;
+        ui.fade.classList.remove('on');
+        return;
+      }
+      stashScene();
+      const it = b.interior;
+      const p = G.player;
+      p.outsideX = p.x;
+      p.outsideY = p.y;
+      G.scene = { kind: 'interior', b };
+      G.bounds = { w: it.w, h: it.h };
+      loadScene(it);
+      G.nav = it.nav;
+      p.x = it.entry.x;
+      p.y = it.entry.y;
+      p.vx = 0;
+      p.vy = 0;
+      p.dashT = 0;
+      p.angle = -Math.PI / 2;
+      G.cam.x = p.x;
+      G.cam.y = p.y;
+      G.zoom = ZOOM_IN;
+      G.zoomTarget = ZOOM_IN;
+      G.bullets = [];
+      G.particles = [];
+      G.texts = [];
+      it.visited = true;
+      revealBuilding(b);
+      collideWalls(p);
+      G.focusKey = null;
+      G.focusHold = 0;
+      showBanner(`${b.name} · ${b.cleared ? 'CLEARED' : 'CLEAR IT QUIETLY'}`);
+      Audio2.tone(220, 0.18, 0.08, 'sine', 0.8);
+      setTimeout(() => {
+        ui.fade.classList.remove('on');
+        setTimeout(() => {
+          S.busy = false;
+        }, 250);
+      }, 70);
+    }, 250);
+  }
+
+  function leaveBuilding() {
+    if (S.busy || S.mapOpen || G.mode !== 'playing' || G.scene.kind !== 'interior') return;
+    S.busy = true;
+    G.focus = null;
+    G.focusHold = 0;
+    ui.fade.classList.add('on');
+    Audio2.tone(150, 0.22, 0.1, 'sine', 0.7);
+    setTimeout(() => {
+      if (G.mode !== 'playing') {
+        S.busy = false;
+        ui.fade.classList.remove('on');
+        return;
+      }
+      const b = G.scene.b;
+      stashScene();
+      G.scene = { kind: 'outside', b: null };
+      G.bounds = { w: WORLD_W, h: WORLD_H };
+      loadScene(G.outside);
+      G.nav = G.outside.nav;
+      const p = G.player;
+      p.x = clamp(b.door.x + b.door.nx * 52, p.radius + 12, WORLD_W - p.radius - 12);
+      p.y = clamp(b.door.y + b.door.ny * 52, p.radius + 12, WORLD_H - p.radius - 12);
+      p.outsideX = p.x;
+      p.outsideY = p.y;
+      p.vx = 0;
+      p.vy = 0;
+      p.dashT = 0;
+      p.angle = Math.atan2(b.door.ny, b.door.nx);
+      G.cam.x = p.x;
+      G.cam.y = p.y;
+      G.zoom = ZOOM_OUT;
+      G.zoomTarget = ZOOM_OUT;
+      G.bullets = [];
+      G.particles = [];
+      G.texts = [];
+      p.invuln = Math.max(p.invuln, 1.2);
+      collideWalls(p);
+      revealAt(p.x, p.y, 380);
+      G.focusKey = null;
+      G.focusHold = 0;
+      setTimeout(() => {
+        ui.fade.classList.remove('on');
+        setTimeout(() => {
+          S.busy = false;
+        }, 250);
+      }, 70);
+    }, 250);
+  }
+
+  function checkInteriorCleared() {
+    if (G.scene.kind !== 'interior') return;
+    const b = G.scene.b;
+    if (b.cleared || G.zombies.length > 0) return;
+    b.cleared = true;
+    G.score += 75;
+    showBanner(`${b.name} CLEARED  +75`);
+    Audio2.pickup();
+    const p = G.player;
+    dropPickup(p.x + 46, p.y, 'med');
+  }
+
+  // footsteps / gunshots: inside they wake the quiet ones, outside they draw calm roamers
+  function makeNoise(x, y, r, kind = 'step') {
+    for (const z of G.zombies) {
+      if (z.stealth) {
+        if (G.scene.kind !== 'interior') continue;
+        if (Math.hypot(z.x - x, z.y - y) <= r + z.radius) {
+          z.alertT = Math.max(z.alertT, kind === 'shot' ? 9 : 5.5);
+        }
+      } else {
+        // outside roamers hear gunfire from further away; walls muffle footsteps, not shots
+        const hear = kind === 'shot' ? r * 1.2 : r;
+        if (Math.hypot(z.x - x, z.y - y) <= hear + z.radius) {
+          z.alertT = Math.max(z.alertT, kind === 'shot' ? 8 : 4.2);
+          z.lastX = x + rand(-34, 34);
+          z.lastY = y + rand(-34, 34);
+          z.roamGoal = null;
+          z.path = null;
+        }
+      }
+    }
+  }
+
+  function takedown(z) {
+    const i = G.zombies.indexOf(z);
+    if (i < 0) return;
+    G.zombies.splice(i, 1);
+    G.kills += 1;
+    G.score += 30;
+    decal(z.x, z.y, z.radius * 1.3, 'rgba(70,8,10,0.5)');
+    particles(z.x, z.y, 10, { color: '#6e1010', speed: 150, life: 0.45, size: 3 });
+    floatText(z.x, z.y - z.radius, 'SILENT +30', '#9fe9ff', 13);
+    Audio2.burst(0.1, 500, 1.2, 0.22);
+    Audio2.tone(90, 0.12, 0.16, 'triangle', 0.6);
+    checkInteriorCleared();
+  }
+
+  // ---- loot
+  function giveFood() {
+    const p = G.player;
+    if (p.hp < p.maxHp) {
+      const heal = Math.min(15, p.maxHp - p.hp);
+      p.hp += heal;
+      floatText(p.x, p.y - 28, `+${Math.round(heal)} HP`, '#7dff8a', 14);
+    } else {
+      G.score += 20;
+      floatText(p.x, p.y - 28, 'FOOD +20', '#7dff8a', 13);
+    }
+  }
+
+  function grantWeapon(id) {
+    const p = G.player;
+    const w = WEAPONS[id];
+    p.mag[id] = w.mag;
+    p.res[id] = (p.res[id] || 0) + w.mag * 2;
+    floatText(p.x, p.y - 28, `+${w.name}`, '#9fe9ff', 15);
+    return 'weapon';
+  }
+
+  function giveAmmo(rich) {
+    const p = G.player;
+    const owned = ['smg', 'shotgun', 'rifle'].filter((k) => ownsWeapon(k));
+    if (!owned.length) {
+      // no gun at home: only garages sometimes turn up a weapon with the ammo
+      if (rich && Math.random() < 0.65) {
+        grantWeapon(pick(['smg', 'shotgun', 'rifle']));
+        floatText(p.x, p.y - 50, 'FOUND A GUN!', '#ffe08a', 13);
+        return 'weapon';
+      }
+      floatText(p.x, p.y - 28, 'AMMO — NO GUN', '#c8c8b0', 12);
+      return 'none';
+    }
+    const n = rich ? 2 : 1;
+    for (const k of owned) p.res[k] += WEAPONS[k].mag * n;
+    floatText(p.x, p.y - 28, `+AMMO ×${n}`, '#ffe08a', 14);
+    return 'ammo';
+  }
+
+  function searchContainer(c) {
+    if (c.searched) return;
+    c.searched = true;
+    const garage = G.scene.kind === 'interior' && G.scene.b.type === 'garage';
+    const r = Math.random();
+    let what = 'nothing';
+    if (garage) {
+      if (r < 0.42) what = giveAmmo(true);
+      else if (r < 0.58) what = grantWeapon(pick(['smg', 'shotgun', 'rifle']));
+      else if (r < 0.82) {
+        giveFood();
+        what = 'food';
+      }
+    } else {
+      if (r < 0.55) {
+        giveFood();
+        what = 'food';
+      } else if (r < 0.72) what = giveAmmo(false);
+      else if (r < 0.75) what = grantWeapon(pick(['smg', 'shotgun', 'rifle']));
+    }
+    if (what === 'nothing') floatText(c.x + c.w / 2, c.y - 8, 'EMPTY', '#b8bfae', 12);
+    Audio2.pickup();
+    fx('pickup', 0.5);
+    G.score += 5;
+  }
+
+  // ---- interaction focus (F / R3, hold)
+  function computeFocus() {
+    const p = G.player;
+    G.focus = null;
+    if (G.scene.kind === 'outside') {
+      for (const b of G.buildings) {
+        const d = Math.hypot(p.x - b.door.x, p.y - b.door.y);
+        if (d < 96 && (!G.focus || d < G.focus.d)) {
+          G.focus = { kind: 'enter', b, d, label: `ENTER ${b.name}`, hold: 0.85, key: `enter:${b.id}` };
+        }
+      }
+      return;
+    }
+
+    const it = G.scene.b.interior;
+    // crouched behind a quiet zombie: silent takedown takes priority
+    if (p.crouch) {
+      for (const z of G.zombies) {
+        if (!z.stealth) continue;
+        const dx = p.x - z.x;
+        const dy = p.y - z.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 66) continue;
+        const toP = Math.atan2(dy, dx);
+        if (Math.abs(angDiff(toP, z.angle)) < 1.95) continue; // standing in front, not behind
+        if (!G.focus || d < G.focus.d) {
+          G.focus = { kind: 'takedown', z, d, label: 'SILENT TAKEDOWN', hold: 0.18, key: `td:${z.home.x}:${z.home.y}` };
+        }
+      }
+      if (G.focus) return;
+    }
+
+    for (const c of G.containers) {
+      if (c.searched) continue;
+      const d = Math.hypot(p.x - (c.x + c.w / 2), p.y - (c.y + c.h / 2));
+      if (d < 78 && (!G.focus || d < G.focus.d)) {
+        G.focus = { kind: 'loot', c, d, label: `SEARCH ${c.label}`, hold: 0.45, key: `loot:${c.x}:${c.y}` };
+      }
+    }
+
+    const de = Math.hypot(p.x - it.exit.x, p.y - it.exit.y);
+    if (de < 84 && (!G.focus || de < G.focus.d)) {
+      G.focus = { kind: 'exit', d: de, label: `LEAVE ${G.scene.b.name}`, hold: 0.85, key: 'exit' };
+    }
+  }
+
+  function executeFocus() {
+    const f = G.focus;
+    if (!f) return;
+    if (f.kind === 'enter') enterBuilding(f.b);
+    else if (f.kind === 'exit') leaveBuilding();
+    else if (f.kind === 'loot') searchContainer(f.c);
+    else if (f.kind === 'takedown') takedown(f.z);
+    G.focus = null;
+  }
+
+  // ------------------------------------------------------------------ map overlay (fog of war + waypoints)
+  const mapCtx = ui.mapCanvas.getContext('2d');
+  const MAPW = 1600;
+  const MAPH = 1000;
+  const MAP_S = Math.min(MAPW / WORLD_W, MAPH / WORLD_H);
+  const MAP_OX = (MAPW - WORLD_W * MAP_S) / 2;
+  const MAP_OY = (MAPH - WORLD_H * MAP_S) / 2;
+  const mmCtx = ui.minimap.getContext('2d');
+
+  function playerMapPos() {
+    const p = G.player;
+    if (!p) return { x: WORLD_W / 2, y: WORLD_H / 2 };
+    if (G.scene.kind === 'interior' && G.scene.b) return { x: G.scene.b.door.x, y: G.scene.b.door.y };
+    return { x: p.x, y: p.y };
+  }
+
+  function mapEventToWorld(e) {
+    const r = ui.mapCanvas.getBoundingClientRect();
+    const cx = ((e.clientX - r.left) / r.width) * MAPW;
+    const cy = ((e.clientY - r.top) / r.height) * MAPH;
+    return { x: clamp((cx - MAP_OX) / MAP_S, 0, WORLD_W), y: clamp((cy - MAP_OY) / MAP_S, 0, WORLD_H) };
+  }
+
+  function setMapSub(text) {
+    if (ui.mapSub) ui.mapSub.textContent = text;
+  }
+
+  function openMap() {
+    if (S.mapOpen || S.busy || G.mode === 'dead') return;
+    if (!G.player || !G.map) return;
+    if (S.screen !== 'home' && S.screen !== 'ready' && S.screen !== 'play') return;
+    if (G.disc) return;
+    S.mapOpen = true;
+    clearMenuFocus();
+    S.mapWasPlaying = G.mode === 'playing';
+    if (G.mode === 'playing') {
+      G.mode = 'paused';
+      G.focusHold = 0;
+    }
+    ui.paused.classList.add('hidden');
+    const wp = G.map.waypoint;
+    const base = wp || playerMapPos();
+    S.mapCursor.x = base.x;
+    S.mapCursor.y = base.y;
+    ui.mapClose.textContent = S.mapWasPlaying ? 'RESUME' : 'CLOSE';
+    setMapSub(wp ? (isExplored(wp.x, wp.y) ? 'WAYPOINT SET' : 'MARK PLACED — UNDISCOVERED AREA (MARK ONLY)') : 'UNEXPLORED PARTS STAY DARK · MARK A DIRECTION');
+    ui.map.classList.remove('hidden');
+    drawMap();
+  }
+
+  function closeMap(silent = false) {
+    if (!S.mapOpen) return;
+    S.mapOpen = false;
+    clearMenuFocus();
+    ui.map.classList.add('hidden');
+    const wasPlaying = S.mapWasPlaying;
+    S.mapWasPlaying = false;
+    if (silent) return;
+    if (wasPlaying && G.mode === 'paused' && !G.disc) {
+      G.mode = 'playing';
+      if (G.player) G.player.invuln = Math.max(G.player.invuln, 0.6);
+      ui.paused.classList.add('hidden');
+      Audio2.tone(330, 0.1, 0.1, 'sine', 1.3);
+    } else if (G.mode === 'paused' && S.screen === 'play' && !G.disc) {
+      ui.paused.classList.remove('hidden');
+    }
+  }
+
+  function toggleMap() {
+    if (S.mapOpen) closeMap();
+    else openMap();
+  }
+
+  function placeWaypoint() {
+    if (!G.map) return;
+    const x = clamp(S.mapCursor.x, 0, WORLD_W);
+    const y = clamp(S.mapCursor.y, 0, WORLD_H);
+    G.map.waypoint = { x, y };
+    const known = isExplored(x, y);
+    setMapSub(known ? 'WAYPOINT SET — DISCOVERED AREA' : 'MARK PLACED — UNDISCOVERED AREA (MARK ONLY)');
+    Audio2.resume();
+    Audio2.tone(known ? 620 : 360, 0.09, 0.12, 'sine', 1.25);
+  }
+
+  function removeWaypoint() {
+    if (!G.map || !G.map.waypoint) return;
+    G.map.waypoint = null;
+    setMapSub('WAYPOINT REMOVED');
+    Audio2.tone(220, 0.09, 0.1, 'sine', 0.7);
+  }
+
+  function updateMap(dt, input) {
+    if (input.pause) {
+      closeMap();
+      return;
+    }
+    const sp = 950 * dt;
+    S.mapCursor.x = clamp(S.mapCursor.x + input.mx * sp, 0, WORLD_W);
+    S.mapCursor.y = clamp(S.mapCursor.y + input.my * sp, 0, WORLD_H);
+    if (input.interact || input.start) placeWaypoint();
+    if (input.reload) removeWaypoint();
+    drawMap();
+  }
+
+  function drawMap() {
+    if (!G.map) return;
+    const g = mapCtx;
+    const s = MAP_S;
+    const ox = MAP_OX;
+    const oy = MAP_OY;
+    const m = G.map;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#040604';
+    g.fillRect(0, 0, MAPW, MAPH);
+
+    // faint grid + frame
+    g.strokeStyle = 'rgba(132,255,106,0.05)';
+    g.lineWidth = 1;
+    for (let x = 0; x <= WORLD_W; x += 300) {
+      g.beginPath();
+      g.moveTo(ox + x * s, oy);
+      g.lineTo(ox + x * s, oy + WORLD_H * s);
+      g.stroke();
+    }
+    for (let y = 0; y <= WORLD_H; y += 300) {
+      g.beginPath();
+      g.moveTo(ox, oy + y * s);
+      g.lineTo(ox + WORLD_W * s, oy + y * s);
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(132,255,106,0.18)';
+    g.lineWidth = 2;
+    g.strokeRect(ox, oy, WORLD_W * s, WORLD_H * s);
+
+    // explored cells
+    const cs = MAP_CELL * s;
+    for (let j = 0; j < MAP_ROWS; j++) {
+      for (let i = 0; i < MAP_COLS; i++) {
+        if (!m.explored[j * MAP_COLS + i]) continue;
+        g.fillStyle = (i + j) % 2 ? 'rgba(64,98,56,0.55)' : 'rgba(58,90,52,0.55)';
+        g.fillRect(ox + i * cs + 1, oy + j * cs + 1, cs - 2, cs - 2);
+      }
+    }
+
+    // discovered buildings
+    for (const b of G.buildings) {
+      if (!b.discovered) continue;
+      const bx = ox + b.x * s;
+      const by = oy + b.y * s;
+      const bw = b.w * s;
+      const bh = b.h * s;
+      g.fillStyle = b.cleared ? '#263326' : '#3b553a';
+      g.fillRect(bx, by, bw, bh);
+      g.strokeStyle = b.cleared ? 'rgba(150,180,150,0.6)' : '#9ad68f';
+      g.lineWidth = 2.5;
+      g.strokeRect(bx, by, bw, bh);
+      g.fillStyle = '#ffcc66';
+      g.beginPath();
+      g.arc(ox + b.door.x * s, oy + b.door.y * s, 6, 0, TAU);
+      g.fill();
+      g.font = '700 20px ui-monospace, monospace';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = 'rgba(225,250,215,0.9)';
+      g.fillText(b.cleared ? `${b.name} ✓` : b.name, bx + bw / 2, by + bh / 2);
+    }
+
+    // waypoint: full waypoint only in discovered areas, a plain mark in the dark
+    if (m.waypoint) {
+      const wx = ox + m.waypoint.x * s;
+      const wy = oy + m.waypoint.y * s;
+      const known = isExplored(m.waypoint.x, m.waypoint.y);
+      g.font = '700 17px ui-monospace, monospace';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      if (known) {
+        g.strokeStyle = '#ffd45a';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(wx, wy, 22, 0, TAU);
+        g.stroke();
+        g.save();
+        g.translate(wx, wy);
+        g.rotate(Math.PI / 4);
+        g.fillStyle = '#ffd45a';
+        g.fillRect(-9, -9, 18, 18);
+        g.restore();
+        g.fillStyle = '#ffe9a8';
+        g.fillText('WAYPOINT', wx, wy - 34);
+      } else {
+        g.strokeStyle = 'rgba(225,230,215,0.75)';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(wx - 12, wy);
+        g.lineTo(wx + 12, wy);
+        g.moveTo(wx, wy - 12);
+        g.lineTo(wx, wy + 12);
+        g.stroke();
+        g.fillStyle = 'rgba(225,230,215,0.8)';
+        g.fillText('MARK', wx, wy - 30);
+      }
+    }
+
+    // player marker (building door when inside)
+    const pm = playerMapPos();
+    g.save();
+    g.translate(ox + pm.x * s, oy + pm.y * s);
+    g.rotate(G.player ? G.player.angle : 0);
+    g.fillStyle = '#9dff6a';
+    g.strokeStyle = 'rgba(5,12,6,0.9)';
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.moveTo(19, 0);
+    g.lineTo(-12, -12);
+    g.lineTo(-6, 0);
+    g.lineTo(-12, 12);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.restore();
+
+    // crosshair cursor
+    const cx = ox + S.mapCursor.x * s;
+    const cy = oy + S.mapCursor.y * s;
+    const known = isExplored(S.mapCursor.x, S.mapCursor.y);
+    const col = known ? '#b6ff9a' : 'rgba(215,222,205,0.78)';
+    const bob = Math.sin(performance.now() / 220) * 1.6;
+    g.strokeStyle = col;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(cx, cy, 17 + bob, 0, TAU);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(cx - 30, cy);
+    g.lineTo(cx - 8, cy);
+    g.moveTo(cx + 8, cy);
+    g.lineTo(cx + 30, cy);
+    g.moveTo(cx, cy - 30);
+    g.lineTo(cx, cy - 8);
+    g.moveTo(cx, cy + 8);
+    g.lineTo(cx, cy + 30);
+    g.stroke();
+    g.font = '700 17px ui-monospace, monospace';
+    g.textAlign = 'center';
+    g.textBaseline = 'top';
+    g.fillStyle = col;
+    g.fillText(
+      known ? 'DISCOVERED — SET WAYPOINT' : 'UNEXPLORED — MARK ONLY',
+      clamp(cx, ox + 160, ox + WORLD_W * s - 160),
+      clamp(cy + 38, oy + 8, oy + WORLD_H * s - 40)
+    );
+  }
+
+  function drawMinimap() {
+    if (!G.player || !G.map || !ui.minimap) return;
+    const g = mmCtx;
+    const size = ui.minimap.width;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#040604';
+    g.fillRect(0, 0, size, size);
+
+    if (G.scene.kind === 'interior' && G.scene.b) {
+      const it = G.scene.b.interior;
+      const pad = 20;
+      const s = Math.min((size - pad * 2) / it.w, (size - pad * 2) / it.h);
+      const ox = (size - it.w * s) / 2;
+      const oy = (size - it.h * s) / 2;
+      g.fillStyle = G.scene.b.type === 'garage' ? '#23262a' : '#2c261d';
+      g.fillRect(ox, oy, it.w * s, it.h * s);
+      g.fillStyle = '#6a6456';
+      for (const w of it.walls) {
+        if (w.container) continue;
+        g.fillRect(ox + w.x * s, oy + w.y * s, w.w * s, w.h * s);
+      }
+      for (const c of G.containers) {
+        g.fillStyle = c.searched ? '#3a3a34' : '#ffc25a';
+        g.fillRect(ox + c.x * s, oy + c.y * s, Math.max(3, c.w * s), Math.max(3, c.h * s));
+      }
+      g.fillStyle = '#6ad8ff';
+      g.fillRect(ox + (it.exit.x - 30) * s, oy + (it.h - 26) * s, 60 * s, Math.max(3, 12 * s));
+      const p = G.player;
+      g.save();
+      g.translate(ox + p.x * s, oy + p.y * s);
+      g.rotate(p.angle);
+      g.fillStyle = '#9dff6a';
+      g.beginPath();
+      g.moveTo(10, 0);
+      g.lineTo(-7, -7);
+      g.lineTo(-3, 0);
+      g.lineTo(-7, 7);
+      g.closePath();
+      g.fill();
+      g.restore();
+      g.font = '700 15px ui-monospace, monospace';
+      g.textAlign = 'left';
+      g.textBaseline = 'top';
+      g.fillStyle = 'rgba(190,235,180,0.8)';
+      g.fillText(G.scene.b.name, 14, 12);
+      return;
+    }
+
+    const m = G.map;
+    const cs = size / MAP_COLS;
+    for (let j = 0; j < MAP_ROWS; j++) {
+      for (let i = 0; i < MAP_COLS; i++) {
+        if (!m.explored[j * MAP_COLS + i]) continue;
+        g.fillStyle = (i + j) % 2 ? 'rgba(66,100,58,0.55)' : 'rgba(60,92,54,0.55)';
+        g.fillRect(i * cs, j * cs, Math.ceil(cs), Math.ceil(cs));
+      }
+    }
+    const sx = size / WORLD_W;
+    for (const b of G.buildings) {
+      if (!b.discovered) continue;
+      g.fillStyle = b.cleared ? '#2c3a2c' : '#425a3e';
+      g.fillRect(b.x * sx, b.y * sx, b.w * sx, b.h * sx);
+      g.strokeStyle = '#8fcf85';
+      g.lineWidth = 1.5;
+      g.strokeRect(b.x * sx, b.y * sx, b.w * sx, b.h * sx);
+      g.fillStyle = '#ffcc66';
+      g.fillRect(b.door.x * sx - 3, b.door.y * sx - 3, 6, 6);
+    }
+    if (m.waypoint) {
+      const wx = m.waypoint.x * sx;
+      const wy = m.waypoint.y * sx;
+      if (isExplored(m.waypoint.x, m.waypoint.y)) {
+        g.save();
+        g.translate(wx, wy);
+        g.rotate(Math.PI / 4);
+        g.fillStyle = '#ffd45a';
+        g.fillRect(-6, -6, 12, 12);
+        g.restore();
+      } else {
+        g.strokeStyle = 'rgba(220,225,210,0.7)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(wx - 6, wy);
+        g.lineTo(wx + 6, wy);
+        g.moveTo(wx, wy - 6);
+        g.lineTo(wx, wy + 6);
+        g.stroke();
+      }
+    }
+    const pm = playerMapPos();
+    const p = G.player;
+    g.save();
+    g.translate(pm.x * sx, pm.y * sx);
+    g.rotate(p.angle);
+    g.fillStyle = '#9dff6a';
+    g.beginPath();
+    g.moveTo(11, 0);
+    g.lineTo(-8, -8);
+    g.lineTo(-3, 0);
+    g.lineTo(-8, 8);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+
+  ui.mapCanvas.addEventListener('mousemove', (e) => {
+    if (!S.mapOpen) return;
+    const w = mapEventToWorld(e);
+    S.mapCursor.x = w.x;
+    S.mapCursor.y = w.y;
+  });
+  ui.mapCanvas.addEventListener('mousedown', (e) => {
+    if (!S.mapOpen || e.button !== 0) return;
+    const w = mapEventToWorld(e);
+    S.mapCursor.x = w.x;
+    S.mapCursor.y = w.y;
+    placeWaypoint();
+  });
+
+  // ------------------------------------------------------------------ menu navigation
+  // Arrow keys / D-pad / left stick move a highlight across every menu; ✕, Enter or Space
+  // activates the highlighted option. With nothing highlighted, ✕/Enter runs the screen's
+  // default option (PLAY / CONTINUE / START / RESUME / TRY AGAIN) and Options/Esc goes back.
+  const menuNav = { el: null, root: null, dir: '', nextAt: 0, startHeld: false, pauseHeld: false };
+
+  function clearMenuFocus() {
+    if (menuNav.el) {
+      menuNav.el.classList.remove('nav-focus');
+      const row = menuNav.el.closest('.set-row');
+      if (row) row.classList.remove('nav-focus');
+    }
+    menuNav.el = null;
+    menuNav.root = null;
+    menuNav.dir = '';
+    menuNav.nextAt = 0;
+  }
+
+  function menuOverlayRoot() {
+    if (S.mapOpen) return null;
+    if (G.mode === 'paused') return G.disc ? ui.disc : ui.paused;
+    if (G.mode === 'dead') return ui.dead;
+    if (G.mode === 'playing') return null;
+    if (S.screen === 'home') return ui.home;
+    if (S.screen === 'pair') return ui.pair;
+    if (S.screen === 'settings') return ui.settings;
+    if (S.screen === 'ready') return ui.start;
+    return null;
+  }
+
+  function menuItems(root) {
+    if (!root) return [];
+    const out = [];
+    for (const el of root.querySelectorAll('button, input')) {
+      if (el.disabled) continue;
+      if (el.tagName === 'INPUT' && (el.type === 'hidden' || el.type === 'text')) continue;
+      if (el.closest('.hidden')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  function setMenuFocus(el, root) {
+    if (menuNav.el && menuNav.el !== el) {
+      menuNav.el.classList.remove('nav-focus');
+      const prevRow = menuNav.el.closest('.set-row');
+      if (prevRow) prevRow.classList.remove('nav-focus');
+    }
+    menuNav.el = el;
+    menuNav.root = root || null;
+    if (el) {
+      el.classList.add('nav-focus');
+      const row = el.closest('.set-row');
+      if (row) row.classList.add('nav-focus');
+      Audio2.resume();
+      Audio2.tone(540, 0.035, 0.045, 'sine', 1.18);
+    }
+  }
+
+  function moveMenuFocus(root, dir) {
+    const items = menuItems(root);
+    if (!items.length) return;
+    const cur = menuNav.el && items.includes(menuNav.el) ? menuNav.el : null;
+    if (!cur) {
+      setMenuFocus(items[0], root);
+      return;
+    }
+    // left/right adjusts sliders and toggles instead of leaving the row
+    if (cur.tagName === 'INPUT' && cur.type === 'range' && (dir === 'left' || dir === 'right')) {
+      const step = Number(cur.step) || 5;
+      const min = Number(cur.min) || 0;
+      const max = Number(cur.max) || 100;
+      cur.value = clamp(Number(cur.value) + (dir === 'right' ? step : -step), min, max);
+      cur.dispatchEvent(new Event('input', { bubbles: true }));
+      Audio2.tone(dir === 'right' ? 600 : 460, 0.03, 0.045, 'sine', 1);
+      return;
+    }
+    if (cur.tagName === 'INPUT' && cur.type === 'checkbox' && (dir === 'left' || dir === 'right')) {
+      cur.click();
+      return;
+    }
+    const cr = cur.getBoundingClientRect();
+    const cx = cr.left + cr.width / 2;
+    const cy = cr.top + cr.height / 2;
+    let best = null;
+    let bestScore = Infinity;
+    for (const el of items) {
+      if (el === cur) continue;
+      const r = el.getBoundingClientRect();
+      const ox = r.left + r.width / 2 - cx;
+      const oy = r.top + r.height / 2 - cy;
+      let primary;
+      let secondary;
+      if (dir === 'right') { if (ox <= 6) continue; primary = ox; secondary = Math.abs(oy); }
+      else if (dir === 'left') { if (ox >= -6) continue; primary = -ox; secondary = Math.abs(oy); }
+      else if (dir === 'down') { if (oy <= 6) continue; primary = oy; secondary = Math.abs(ox); }
+      else { if (oy >= -6) continue; primary = -oy; secondary = Math.abs(ox); }
+      const score = primary + secondary * 2.1;
+      if (score < bestScore) { bestScore = score; best = el; }
+    }
+    if (!best) {
+      // wrap around to the far side in the pressed direction
+      let bestVal = -Infinity;
+      for (const el of items) {
+        if (el === cur) continue;
+        const r = el.getBoundingClientRect();
+        const ox = r.left + r.width / 2 - cx;
+        const oy = r.top + r.height / 2 - cy;
+        const val = dir === 'right' ? -ox : dir === 'left' ? ox : dir === 'down' ? -oy : oy;
+        if (val > bestVal) { bestVal = val; best = el; }
+      }
+    }
+    if (best) setMenuFocus(best, root);
+  }
+
+  function activateMenuItem(el) {
+    if (!el) return;
+    if (el.tagName === 'INPUT') {
+      if (el.type === 'checkbox') el.click();
+      // sliders are adjusted with left/right; confirming does nothing
+      return;
+    }
+    el.click();
+  }
+
+  function activateMenuDefault(root) {
+    if (root === ui.home) ui.btnSingle.click();
+    else if (root === ui.pair) {
+      if (!ui.pairContinue.disabled) ui.pairContinue.click();
+      else ui.pairKeyboard.click();
+    } else if (root === ui.settings) ui.setBack.click();
+    else if (root === ui.start) ui.startBtn.click();
+    else if (root === ui.paused) togglePause();
+    else if (root === ui.dead) {
+      if (!ui.dead.classList.contains('hidden')) ui.restartBtn.click();
+    }
+    // disconnected pause: only an explicit QUIT selection acts
+  }
+
+  function menuBack(root) {
+    if (root === ui.settings) ui.setBack.click();
+    else if (root === ui.pair) ui.pairBack.click();
+    else if (root === ui.paused) togglePause();
+    else if (root === ui.start) { if (!S.keyboard) showScreen('pair'); }
+    // home / dead / disc: back does nothing
+  }
+
+  function updateMenus(dt, input, root) {
+    // keep the highlight valid when options appear/disappear or the screen changes
+    if (menuNav.root !== root) clearMenuFocus();
+    if (menuNav.el && !menuItems(root).includes(menuNav.el)) {
+      menuNav.el.classList.remove('nav-focus');
+      const row = menuNav.el.closest('.set-row');
+      if (row) row.classList.remove('nav-focus');
+      menuNav.el = null;
+    }
+    menuNav.root = root;
+
+    // direction (left stick / D-pad / arrow keys / WASD) with hold-repeat
+    let dx = input.mx;
+    let dy = input.my;
+    if (Math.abs(dx) < 0.5) dx = 0;
+    if (Math.abs(dy) < 0.5) dy = 0;
+    if (dx && dy) {
+      if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+      else dx = 0;
+    }
+    let dir = '';
+    if (dx > 0) dir = 'right';
+    else if (dx < 0) dir = 'left';
+    else if (dy > 0) dir = 'down';
+    else if (dy < 0) dir = 'up';
+
+    const now = performance.now();
+    if (dir !== menuNav.dir) {
+      menuNav.dir = dir;
+      if (dir) {
+        moveMenuFocus(root, dir);
+        menuNav.nextAt = now + 380;
+      }
+    } else if (dir && now >= menuNav.nextAt) {
+      moveMenuFocus(root, dir);
+      menuNav.nextAt = now + 130;
+    }
+
+    // Confirm / back are edge-triggered: holding ✕ or Options across a screen
+    // change must not activate the default option of the screen that appears next
+    const sNow = !!input.start;
+    const pNow = !!input.pause;
+    input.start = false;
+    input.pause = false;
+    let acted = false;
+    if (sNow && !menuNav.startHeld) {
+      const el = menuNav.el && menuItems(root).includes(menuNav.el) ? menuNav.el : null;
+      if (el) activateMenuItem(el);
+      else activateMenuDefault(root);
+      acted = true;
+    }
+    menuNav.startHeld = sNow;
+    if (pNow && !menuNav.pauseHeld) {
+      menuBack(root);
+      acted = true;
+    }
+    menuNav.pauseHeld = pNow;
+    return acted;
+  }
+
   // ------------------------------------------------------------------ update
   function update(dt) {
     const input = readInput();
 
-    // paused: the world is frozen, only the resume press gets through
-    if (G.mode === 'paused') {
-      if (input.pause || input.start) togglePause();
+    // map overlay works from home, pause and play; it captures all input while open
+    if (input.map && !S.busy && (S.screen === 'home' || S.screen === 'ready' || S.screen === 'play') && G.mode !== 'dead') {
+      toggleMap();
+    }
+    if (S.mapOpen) {
+      updateMap(dt, input);
+      // keep confirm/back latches in sync so a held button that closed the map does not
+      // immediately trigger the menu underneath (e.g. Options closing the map from pause
+      // and resuming in the same press)
+      menuNav.startHeld = !!input.start;
+      menuNav.pauseHeld = !!input.pause;
       return;
     }
+
+    if (S.busy) {
+      updateParticles(dt);
+      updateCamera(dt);
+      return;
+    }
+
+    // menus (home / pair / settings / ready / paused / dead / reconnect): arrows move a
+    // highlight, ✕ / Enter activates it, Options / Esc goes back
+    const menuRoot = menuOverlayRoot();
+    if (menuRoot) updateMenus(dt, input, menuRoot);
+    else {
+      menuNav.startHeld = !!input.start;
+      menuNav.pauseHeld = !!input.pause;
+    }
+
+    if (G.mode !== 'playing') hidePrompt();
+
+    // paused: the world is frozen; updateMenus already handled resume/selection above
+    if (G.mode === 'paused') return;
 
     G.time += dt;
     G.shake = Math.max(0, G.shake - dt * 26);
     G.hurt = Math.max(0, G.hurt - dt * 2.2);
 
     if (G.mode !== 'playing') {
-      // Pause is a game-only action: on the home page (and pairing / settings) it is ignored.
-      if (G.mode === 'ready') {
-        if (input.start) {
-          if (S.screen === 'home') showScreen('pair');
-          else if (S.screen === 'pair') {
-            if (S.verified > 0) showScreen('ready');
-          } else if (S.screen === 'ready') startRun();
-        }
-      } else if (G.mode === 'dead' && (input.start || input.pause) && performance.now() - G.deadAt > 450) {
-        resetRun();
-        startRun();
-      }
+      // menus and ready/dead screens are fully driven by updateMenus above
       updateParticles(dt);
       updateCamera(dt);
       return;
@@ -1725,10 +2903,16 @@
 
     const p = G.player;
 
+    if (input.crouch) {
+      p.crouch = !p.crouch;
+      Audio2.tone(p.crouch ? 240 : 320, 0.07, 0.09, 'sine', p.crouch ? 0.75 : 1.25);
+      floatText(p.x, p.y - 32, p.crouch ? 'CROUCH' : 'STAND', '#9fe9ff', 11);
+    }
+
     if (input.weapon > 0) cycleWeapon(1);
     else if (input.weapon < 0) cycleWeapon(-1);
 
-    // ---- movement
+    // ---- movement (crouching is slower and much quieter)
     let mx = input.mx;
     let my = input.my;
     const mlen = Math.hypot(mx, my);
@@ -1760,8 +2944,9 @@
       tvy = p.dashY * PLAYER.dashSpeed;
       particles(p.x, p.y, 1, { color: 'rgba(150,255,140,0.5)', speed: 40, life: 0.3, size: 4, glow: true });
     } else {
-      tvx = mx * PLAYER.speed;
-      tvy = my * PLAYER.speed;
+      const moveSpeed = PLAYER.speed * (p.crouch ? 0.52 : 1);
+      tvx = mx * moveSpeed;
+      tvy = my * moveSpeed;
     }
 
     const accel = 1 - Math.exp(-(p.dashT > 0 ? 30 : 16) * dt);
@@ -1772,9 +2957,9 @@
 
     p.walk += Math.hypot(p.vx, p.vy) * dt * 0.06;
 
-    // world bounds + obstacles
-    p.x = clamp(p.x, p.radius, WORLD_W - p.radius);
-    p.y = clamp(p.y, p.radius, WORLD_H - p.radius);
+    // scene bounds + circular props + wall / furniture / building rects
+    p.x = clamp(p.x, p.radius, G.bounds.w - p.radius);
+    p.y = clamp(p.y, p.radius, G.bounds.h - p.radius);
     for (const o of G.obstacles) {
       const dx = p.x - o.x;
       const dy = p.y - o.y;
@@ -1787,14 +2972,15 @@
         p.vy *= 0.6;
       }
     }
+    collideWalls(p);
 
     // ---- aim
     if (input.aimFrom === 'stick') {
       const a = Math.atan2(input.ay, input.ax);
       p.angle += angDiff(a, p.angle) * Math.min(1, dt * 26);
     } else if (input.aimFrom === 'mouse') {
-      const wx = G.cam.x + (mouse.x - W / 2) / ZOOM;
-      const wy = G.cam.y + (mouse.y - H / 2) / ZOOM;
+      const wx = G.cam.x + (mouse.x - W / 2) / G.zoom;
+      const wy = G.cam.y + (mouse.y - H / 2) / G.zoom;
       const a = Math.atan2(wy - p.y, wx - p.x);
       p.angle = a;
     } else if (mlen > 0.25) {
@@ -1814,13 +3000,69 @@
     }
     if (input.fire) shoot();
 
+    // ---- stealth: standing footsteps are loud inside buildings; crouch-walking is silent
+    const spd = Math.hypot(p.vx, p.vy);
+    if (G.scene.kind === 'interior') {
+      if (!p.crouch && spd > 46) makeNoise(p.x, p.y, 280, 'step');
+    } else {
+      // outside, a normal walking gait is only heard up close
+      G.stepNoiseT -= dt;
+      if (!p.crouch && spd > 90 && G.stepNoiseT <= 0) {
+        G.stepNoiseT = 0.36;
+        makeNoise(p.x, p.y, 150, 'step');
+      }
+    }
+
+    // ---- interaction focus + hold (F / R3)
+    // holding the key through a fade must not chain actions (e.g. enter then instantly exit)
+    if (S.interactLatch && !input.interact) S.interactLatch = false;
+    computeFocus();
+    if (G.focus) {
+      if (input.interact && !S.interactLatch) {
+        if (G.focusKey !== G.focus.key) {
+          G.focusKey = G.focus.key;
+          G.focusHold = 0;
+        }
+        G.focusHold += dt;
+        if (G.focusHold >= G.focus.hold) {
+          G.focusHold = 0;
+          G.focusKey = null;
+          S.interactLatch = true;
+          executeFocus();
+        }
+      } else {
+        G.focusHold = 0;
+        G.focusKey = G.focus.key;
+      }
+    } else {
+      G.focusHold = 0;
+      G.focusKey = null;
+    }
+
+    // ---- exploration: fog of war, building discovery, waypoint arrival (outside only)
+    if (G.scene.kind === 'outside') {
+      revealAt(p.x, p.y, 380);
+      for (const b of G.buildings) {
+        if (b.discovered) continue;
+        const bd = Math.hypot(p.x - (b.x + b.w / 2), p.y - (b.y + b.h / 2));
+        if (bd < Math.max(b.w, b.h) / 2 + 330) revealBuilding(b);
+      }
+      const wp = G.map.waypoint;
+      if (wp && Math.hypot(p.x - wp.x, p.y - wp.y) < 110) {
+        G.map.waypoint = null;
+        showBanner('WAYPOINT REACHED');
+        G.score += 25;
+        Audio2.pickup();
+      }
+    }
+
     // ---- zombies
     updateZombies(dt);
     updateBullets(dt);
     updatePickups(dt);
     updateParticles(dt);
     updateCamera(dt);
-    updateWaves(dt);
+    if (G.scene.kind === 'outside') updateWaves(dt); // waves wait while you are inside a building
     updateHud(dt);
 
     // ---- controller mirror
@@ -1839,6 +3081,69 @@
     }
   }
 
+  // steer a zombie toward (tx, ty): straight when visible, otherwise along an A* route
+  function zombieSteer(z, tx, ty, speed, dt) {
+    const nav = G.nav;
+    let dx = tx - z.x;
+    let dy = ty - z.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (hasLOS(z.x, z.y, tx, ty, 8)) {
+      z.path = null;
+      z.angle = Math.atan2(dy, dx);
+      return { vx: (dx / d) * speed, vy: (dy / d) * speed, arrived: d < 14 };
+    }
+    z.repathT -= dt;
+    const goalMoved = !z.path || Math.hypot((z.goalX || 0) - tx, (z.goalY || 0) - ty) > 110;
+    if (!nav || !z.path || z.repathT <= 0 || goalMoved) {
+      z.path = findPath(nav, z.x, z.y, tx, ty);
+      z.pathIdx = 0;
+      z.goalX = tx;
+      z.goalY = ty;
+      z.repathT = rand(0.55, 0.95);
+    }
+    if (!z.path || !z.path.length) {
+      // surrounded or no grid: shove straight and let collision slide us along the wall
+      z.angle = Math.atan2(dy, dx);
+      return { vx: (dx / d) * speed, vy: (dy / d) * speed, arrived: d < 14 };
+    }
+    let wp = z.path[z.pathIdx];
+    let guard = 0;
+    while (wp && Math.hypot(wp.x - z.x, wp.y - z.y) < 24 && z.pathIdx < z.path.length - 1 && guard++ < 4) {
+      z.pathIdx++;
+      wp = z.path[z.pathIdx];
+    }
+    if (!wp) {
+      z.angle = Math.atan2(dy, dx);
+      return { vx: (dx / d) * speed, vy: (dy / d) * speed, arrived: d < 14 };
+    }
+    dx = wp.x - z.x;
+    dy = wp.y - z.y;
+    const wd = Math.hypot(dx, dy) || 1;
+    z.angle = Math.atan2(dy, dx);
+    const lastWp = z.pathIdx >= z.path.length - 1;
+    return { vx: (dx / wd) * speed, vy: (dy / wd) * speed, arrived: lastWp && Math.hypot(tx - z.x, ty - z.y) < 26 };
+  }
+
+  function pickRoamGoal(z) {
+    for (let tries = 0; tries < 8; tries++) {
+      const a = rand(0, TAU);
+      const dist = rand(170, 640);
+      const x = clamp(z.x + Math.cos(a) * dist, 90, WORLD_W - 90);
+      const y = clamp(z.y + Math.sin(a) * dist, 90, WORLD_H - 90);
+      if (pointBlocked(x, y, z.radius + 26, G.walls, G.obstacles)) continue;
+      const path = findPath(G.nav, z.x, z.y, x, y);
+      if (!path || !path.length) continue;
+      z.roamGoal = { x, y };
+      z.path = path;
+      z.pathIdx = 0;
+      z.goalX = x;
+      z.goalY = y;
+      z.repathT = 0;
+      return true;
+    }
+    return false;
+  }
+
   function updateZombies(dt) {
     const p = G.player;
     const zs = G.zombies;
@@ -1853,13 +3158,124 @@
       const d = Math.hypot(dx, dy) || 1;
       const nx = dx / d;
       const ny = dy / d;
+      const tdef = ZTYPES[z.type] || ZTYPES.walker;
 
-      z.angle = Math.atan2(ny, nx);
+      if (z.stealth) {
+        // indoor zombies only notice you through noise or if you step into their sight cone
+        const toPlayer = Math.atan2(dy, dx);
+        const inFront = Math.abs(angDiff(toPlayer, z.angle)) < 1.05;
+        const behind = Math.abs(angDiff(toPlayer, z.angle)) >= 1.95;
+        const touch = z.radius + p.radius;
+        // sneaking up from directly behind is allowed (silent takedown); only bumping
+        // into the zombie or approaching from the front/side raises the alarm
+        if ((d < 250 && inFront) || (!behind && d < touch + 26) || d < touch + 6) {
+          z.alertT = Math.max(z.alertT, 6);
+        }
+      } else {
+        // outdoor roamers stay calm unless they spot or hear you
+        const touch = z.radius + p.radius;
+        const view = (tdef.view || 300) * (p.crouch ? 0.62 : 1);
+        let saw = d < touch + 16;
+        if (!saw && d < view) {
+          const toPlayer = Math.atan2(dy, dx);
+          const diff = Math.abs(angDiff(toPlayer, z.angle));
+          if (diff < (tdef.cone || 1.05) || d < 64) saw = hasLOS(z.x, z.y, p.x, p.y, 8);
+        }
+        if (saw) {
+          z.alertT = Math.max(z.alertT, 5.5);
+          z.lastX = p.x;
+          z.lastY = p.y;
+        }
+        if (z.alertT > 0) {
+          // keep tracking while you stay in sight; otherwise lose interest and calm down
+          const seeNow = d < view * 1.3 && hasLOS(z.x, z.y, p.x, p.y, 8);
+          if (seeNow) {
+            z.alertT = Math.max(z.alertT, 2.4);
+            z.lastX = p.x;
+            z.lastY = p.y;
+          } else {
+            z.alertT -= dt;
+            if (z.alertT <= 0) {
+              z.alertT = 0;
+              z.roamGoal = null;
+              z.path = null;
+              z.roamT = rand(0.8, 2.4);
+              z.stuckT = 0;
+            }
+          }
+        }
+      }
 
-      // perpendicular wobble gives a shambling gait
-      const wob = Math.sin(z.wob) * (z.type === 'runner' ? 0.12 : 0.3);
-      let vx = nx * z.speed + -ny * wob * z.speed * 0.4;
-      let vy = ny * z.speed + nx * wob * z.speed * 0.4;
+      const alerted = z.alertT > 0;
+      let vx = 0;
+      let vy = 0;
+
+      if (!alerted) {
+        if (z.stealth) {
+          // quiet patrol around the spawn point; angle = walking direction
+          z.wanderT -= dt;
+          if (z.wanderT <= 0) {
+            z.wanderT = rand(2.2, 5);
+            z.wanderA = rand(0, TAU);
+            z.wanderR = rand(40, 120);
+          }
+          const tx = z.home.x + Math.cos(z.wanderA) * z.wanderR;
+          const ty = z.home.y + Math.sin(z.wanderA) * z.wanderR;
+          const wdx = tx - z.x;
+          const wdy = ty - z.y;
+          const wd = Math.hypot(wdx, wdy);
+          if (wd >= 14) {
+            const ws = z.speed * 0.32;
+            vx = (wdx / wd) * ws;
+            vy = (wdy / wd) * ws;
+            z.angle = Math.atan2(wdy, wdx);
+          }
+        } else {
+          // outdoor idle / aimless stroll at random intervals
+          if (z.roamT > 0) {
+            z.roamT -= dt;
+            z.angle += Math.sin(G.time * 0.6 + z.wob * 0.5) * 0.35 * dt; // looking around
+          } else if (z.roamGoal) {
+            const mv = zombieSteer(z, z.roamGoal.x, z.roamGoal.y, z.speed * 0.34, dt);
+            vx = mv.vx;
+            vy = mv.vy;
+            if (mv.arrived) {
+              z.roamGoal = null;
+              z.path = null;
+              z.roamT = rand(1.6, 5.4);
+            }
+          } else {
+            z.repathT -= dt;
+            if (z.repathT <= 0) {
+              z.repathT = 0.7;
+              if (!pickRoamGoal(z)) z.roamT = rand(0.5, 1.2);
+            }
+          }
+        }
+      } else {
+        if (z.stealth && z.alertT > 0) {
+          z.alertT -= dt;
+          if (z.alertT <= 0) z.alertT = 0;
+        }
+        // chase the player while visible; outside, walk to the last known spot via A*
+        const tx = z.stealth ? p.x : z.lastX;
+        const ty = z.stealth ? p.y : z.lastY;
+        const mv = zombieSteer(z, tx, ty, z.speed, dt);
+        vx = mv.vx;
+        vy = mv.vy;
+        if (!z.stealth && !z.path && mv.arrived && z.alertT > 0 && !hasLOS(z.x, z.y, p.x, p.y, 8)) {
+          z.alertT = Math.min(z.alertT, 1.1);
+        }
+        // perpendicular wobble gives a shambling gait
+        const bl = Math.hypot(vx, vy);
+        if (bl > 1) {
+          const wob = Math.sin(z.wob) * (z.type === 'runner' ? 0.12 : 0.3);
+          const ux = vx / bl;
+          const uy = vy / bl;
+          vx += -uy * wob * bl * 0.38;
+          vy += ux * wob * bl * 0.38;
+        }
+      }
 
       // knockback decays
       vx += z.knockX;
@@ -1867,11 +3283,13 @@
       z.knockX *= Math.exp(-9 * dt);
       z.knockY *= Math.exp(-9 * dt);
 
+      const px0 = z.x;
+      const py0 = z.y;
       z.x += vx * dt;
       z.y += vy * dt;
 
-      z.x = clamp(z.x, z.radius, WORLD_W - z.radius);
-      z.y = clamp(z.y, z.radius, WORLD_H - z.radius);
+      z.x = clamp(z.x, z.radius, G.bounds.w - z.radius);
+      z.y = clamp(z.y, z.radius, G.bounds.h - z.radius);
 
       for (const o of G.obstacles) {
         const ox = z.x - o.x;
@@ -1883,10 +3301,33 @@
           z.y = o.y + (oy / od) * min;
         }
       }
+      collideWalls(z);
 
-      // attack
+      // wedged against something: drop the route, recompute and shuffle sideways
+      const wanted = Math.hypot(vx, vy) * dt;
+      const moved = Math.hypot(z.x - px0, z.y - py0);
+      if (wanted > 0.4 && moved < wanted * 0.28) {
+        z.stuckT += dt;
+        if (z.stuckT > 0.28) {
+          z.stuckT = 0;
+          z.path = null;
+          z.repathT = 0;
+          const side = Math.sin(z.wob * 3.1 + i) >= 0 ? 1 : -1;
+          const sp = Math.hypot(vx, vy) || 1;
+          z.knockX += (-vy / sp) * side * 130;
+          z.knockY += (vx / sp) * side * 130;
+          if (!z.stealth && !alerted && z.roamGoal) {
+            z.roamGoal = null;
+            z.roamT = rand(0.2, 0.6);
+          }
+        }
+      } else {
+        z.stuckT = 0;
+      }
+
+      // attack (only while hunting; calm roamers never lash out)
       z.atkCd -= dt;
-      if (d < z.radius + p.radius + 3 && z.atkCd <= 0) {
+      if (alerted && d < z.radius + p.radius + 3 && z.atkCd <= 0) {
         z.atkCd = ZTYPES[z.type].atk;
         damagePlayer(z.dmg, z.x, z.y);
         z.knockX = -nx * 60;
@@ -1929,7 +3370,7 @@
         b.x += (b.vx * dt) / steps;
         b.y += (b.vy * dt) / steps;
 
-        if (b.x < 0 || b.y < 0 || b.x > WORLD_W || b.y > WORLD_H) {
+        if (b.x < 0 || b.y < 0 || b.x > G.bounds.w || b.y > G.bounds.h) {
           dead = true;
           break;
         }
@@ -1943,11 +3384,29 @@
         }
         if (dead) break;
 
+        // building blocks / interior walls and furniture stop bullets
+        for (const w of G.walls) {
+          if (b.x > w.x && b.x < w.x + w.w && b.y > w.y && b.y < w.y + w.h) {
+            particles(b.x, b.y, 4, { color: '#c9b78a', speed: 130, life: 0.25, size: 2 });
+            dead = true;
+            break;
+          }
+        }
+        if (dead) break;
+
         for (let zi = 0; zi < G.zombies.length; zi++) {
           const z = G.zombies[zi];
           if (Math.hypot(b.x - z.x, b.y - z.y) < z.radius + b.size) {
             z.hp -= b.dmg;
             z.flash = 1;
+            // being hit always wakes a zombie, stealth or outside roamer
+            z.alertT = Math.max(z.alertT || 0, 8);
+            if (!z.stealth) {
+              z.lastX = G.player.x;
+              z.lastY = G.player.y;
+              z.roamGoal = null;
+              z.path = null;
+            }
             const kb = 120 / (z.radius / 12);
             const bl = Math.hypot(b.vx, b.vy) || 1;
             z.knockX += (b.vx / bl) * kb;
@@ -2015,15 +3474,18 @@
   function updateCamera(dt) {
     const p = G.player;
     if (!p) return;
-    const halfW = W / (2 * ZOOM);
-    const halfH = H / (2 * ZOOM);
+    G.zoom = lerp(G.zoom, G.zoomTarget, 1 - Math.exp(-5 * dt));
+    const bw = G.bounds.w;
+    const bh = G.bounds.h;
+    const halfW = W / (2 * G.zoom);
+    const halfH = H / (2 * G.zoom);
     const lookX = Math.cos(p.angle) * 70;
     const lookY = Math.sin(p.angle) * 70;
-    const tx = clamp(p.x + lookX, halfW, WORLD_W - halfW);
-    const ty = clamp(p.y + lookY, halfH, WORLD_H - halfH);
+    const tx = clamp(p.x + lookX, halfW, Math.max(halfW, bw - halfW));
+    const ty = clamp(p.y + lookY, halfH, Math.max(halfH, bh - halfH));
     const k = 1 - Math.exp(-8 * dt);
-    G.cam.x = lerp(G.cam.x, WORLD_W > halfW * 2 ? tx : WORLD_W / 2, k);
-    G.cam.y = lerp(G.cam.y, WORLD_H > halfH * 2 ? ty : WORLD_H / 2, k);
+    G.cam.x = lerp(G.cam.x, bw > halfW * 2 ? tx : bw / 2, k);
+    G.cam.y = lerp(G.cam.y, bh > halfH * 2 ? ty : bh / 2, k);
   }
 
   function updateWaves(dt) {
@@ -2299,8 +3761,30 @@
       hudCache.reload = p.reloading;
       ui.reloadHint.classList.toggle('hidden', !p.reloading);
     }
+    if (hudCache.crouch !== p.crouch) {
+      hudCache.crouch = p.crouch;
+      ui.stance.classList.toggle('hidden', !p.crouch);
+    }
 
+    updatePromptDom();
     drawGun();
+  }
+
+  function hidePrompt() {
+    ui.interact.classList.add('hidden');
+  }
+
+  function updatePromptDom() {
+    const f = G.focus;
+    if (!f || G.mode !== 'playing' || S.busy || S.mapOpen) {
+      hidePrompt();
+      return;
+    }
+    ui.interact.classList.remove('hidden');
+    ui.intKey.textContent = 'F';
+    ui.intText.textContent = (f.kind === 'takedown' ? '' : 'HOLD · ') + f.label;
+    ui.intFill.style.width = `${clamp(G.focusHold / f.hold, 0, 1) * 100}%`;
+    ui.intFill.style.background = G.focusHold > 0.001 ? 'linear-gradient(90deg, #4fd84a, #d8ff9c)' : 'rgba(132,255,106,0.25)';
   }
 
   // ------------------------------------------------------------------ render
@@ -2322,11 +3806,11 @@
 
     ctx.save();
     ctx.translate(W / 2, H / 2);
-    ctx.scale(ZOOM, ZOOM);
+    ctx.scale(G.zoom, G.zoom);
     ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
 
-    const halfW = W / (2 * ZOOM);
-    const halfH = H / (2 * ZOOM);
+    const halfW = W / (2 * G.zoom);
+    const halfH = H / (2 * G.zoom);
     const view = {
       x0: cam.x - halfW - 120,
       y0: cam.y - halfH - 120,
@@ -2334,17 +3818,26 @@
       y1: cam.y + halfH + 120,
     };
 
-    drawGround(view);
-    drawDecor(view);
-    drawDecals(view);
-    drawPlayerGlow();
-    drawObstacles(view);
+    if (G.scene.kind === 'interior') {
+      drawInterior(view);
+      drawDecals(view);
+      drawPlayerGlow();
+      drawContainers(view);
+    } else {
+      drawGround(view);
+      drawDecor(view);
+      drawBuildings(view);
+      drawDecals(view);
+      drawPlayerGlow();
+      drawObstacles(view);
+    }
     drawPickups(view);
     drawZombies(view);
     drawBullets();
     drawPlayer();
     drawParticles();
     drawTexts();
+    drawWaypointWorld();
 
     ctx.restore();
 
@@ -2356,7 +3849,298 @@
       ctx.fillRect(0, 0, W, H);
     }
 
+    drawWaypointEdge();
     drawReticle();
+  }
+
+  // ---------------------------------------------------------------- outside buildings
+  function drawBuildings(view) {
+    for (const b of G.buildings) {
+      if (b.x + b.w < view.x0 || b.x > view.x1 || b.y + b.h < view.y0 || b.y > view.y1) continue;
+      // ground shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.fillRect(b.x + 14, b.y + 18, b.w, b.h);
+      // base
+      ctx.fillStyle = '#151b15';
+      ctx.fillRect(b.x - 8, b.y - 8, b.w + 16, b.h + 16);
+      // roof
+      const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+      if (b.type === 'garage') {
+        g.addColorStop(0, '#30363b');
+        g.addColorStop(1, '#1b1f23');
+      } else if (b.type === 'store') {
+        g.addColorStop(0, '#36342d');
+        g.addColorStop(1, '#1f1e1a');
+      } else {
+        g.addColorStop(0, '#2c362a');
+        g.addColorStop(1, '#182018');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = b.cleared ? 'rgba(150,200,140,0.6)' : 'rgba(130,170,122,0.35)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+      // roof ridges
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 2;
+      for (let yy = b.y + 64; yy < b.y + b.h - 10; yy += 64) {
+        ctx.beginPath();
+        ctx.moveTo(b.x + 12, yy);
+        ctx.lineTo(b.x + b.w - 12, yy);
+        ctx.stroke();
+      }
+      // roof vent
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.fillRect(b.x + b.w * 0.62, b.y + 26, 42, 30);
+
+      // door on the perimeter
+      const d = b.door;
+      let dx;
+      let dy;
+      let dw;
+      let dh;
+      if (d.side === 'n' || d.side === 's') {
+        dw = 56;
+        dh = 16;
+        dx = d.x - dw / 2;
+        dy = d.side === 'n' ? b.y - 11 : b.y + b.h - 5;
+      } else {
+        dw = 16;
+        dh = 56;
+        dx = d.side === 'w' ? b.x - 11 : b.x + b.w - 5;
+        dy = d.y - dh / 2;
+      }
+      const hot = G.focus && G.focus.kind === 'enter' && G.focus.b === b;
+      const pulse = 0.7 + Math.sin(G.time * 5) * 0.22;
+      ctx.fillStyle = hot ? `rgba(214,255,166,${pulse})` : 'rgba(255,196,90,0.92)';
+      ctx.fillRect(dx, dy, dw, dh);
+      ctx.strokeStyle = hot ? '#eaffc8' : 'rgba(255,220,150,0.55)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(dx - 4, dy - 4, dw + 8, dh + 8);
+      // doormat
+      const mx = d.x + d.nx * 30;
+      const my = d.y + d.ny * 30;
+      ctx.fillStyle = hot ? 'rgba(214,255,166,0.25)' : 'rgba(255,196,90,0.1)';
+      ctx.beginPath();
+      ctx.arc(mx, my, 34, 0, TAU);
+      ctx.fill();
+
+      // name
+      ctx.font = '700 15px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = b.discovered ? 'rgba(200,235,190,0.72)' : 'rgba(160,185,155,0.35)';
+      ctx.fillText(b.cleared ? `${b.name} · CLEARED` : b.name, b.x + b.w / 2, b.y - 14);
+    }
+  }
+
+  // ---------------------------------------------------------------- interiors
+  function drawInterior(view) {
+    const it = G.scene.b.interior;
+    const garage = G.scene.b.type === 'garage';
+    ctx.fillStyle = '#050706';
+    ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+
+    // floor
+    ctx.fillStyle = garage ? '#23262a' : '#2c261d';
+    ctx.fillRect(0, 0, it.w, it.h);
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+    ctx.lineWidth = 2;
+    if (garage) {
+      for (let x = 120; x < it.w; x += 120) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, it.h);
+        ctx.stroke();
+      }
+      for (let y = 120; y < it.h; y += 120) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(it.w, y);
+        ctx.stroke();
+      }
+    } else {
+      for (let y = 34; y < it.h; y += 34) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(it.w, y);
+        ctx.stroke();
+      }
+    }
+
+    // rugs / room tint so rooms read apart
+    if (!garage) {
+      ctx.fillStyle = 'rgba(96, 52, 34, 0.22)';
+      ctx.fillRect(it.w * 0.1, it.h * 0.5, it.w * 0.26, it.h * 0.32);
+    }
+
+    // walls + furniture blockers
+    for (const w of it.walls) {
+      if (w.container) continue;
+      if (w.x > view.x1 || w.x + w.w < view.x0 || w.y > view.y1 || w.y + w.h < view.y0) continue;
+      if (w.car) {
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(w.x + 8, w.y + 10, w.w, w.h);
+        ctx.fillStyle = '#36424c';
+        ctx.beginPath();
+        ctx.roundRect(w.x, w.y, w.w, w.h, 26);
+        ctx.fill();
+        ctx.fillStyle = '#1b232a';
+        ctx.beginPath();
+        ctx.roundRect(w.x + 18, w.y + 30, w.w - 36, w.h * 0.32, 12);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(w.x + 18, w.y + w.h * 0.62, w.w - 36, w.h * 0.24, 12);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(170,200,220,0.2)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(w.x, w.y, w.w, w.h, 26);
+        ctx.stroke();
+      } else if (w.bed) {
+        ctx.fillStyle = '#3a3f52';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+        ctx.fillStyle = '#545a72';
+        ctx.fillRect(w.x + 10, w.y + 12, w.w - 20, 46);
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
+      } else if (w.table) {
+        ctx.fillStyle = '#4a3826';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+        ctx.strokeStyle = 'rgba(220,180,120,0.28)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(w.x + 6, w.y + 6, w.w - 12, w.h - 12);
+      } else {
+        ctx.fillStyle = '#3b382f';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+        ctx.strokeStyle = 'rgba(160,150,120,0.22)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
+      }
+    }
+
+    // exit door marker
+    const ex = it.exit;
+    const hotExit = G.focus && G.focus.kind === 'exit';
+    const pulse = 0.6 + Math.sin(G.time * 5) * 0.25;
+    ctx.fillStyle = hotExit ? `rgba(200,245,255,${pulse})` : 'rgba(120,220,255,0.85)';
+    ctx.fillRect(ex.x - 34, it.h - 18, 68, 12);
+    ctx.fillStyle = hotExit ? 'rgba(160,230,255,0.28)' : 'rgba(120,220,255,0.14)';
+    ctx.beginPath();
+    ctx.arc(ex.x, ex.y, 38 + Math.sin(G.time * 4) * 4, 0, TAU);
+    ctx.fill();
+  }
+
+  function drawContainers(view) {
+    for (const c of G.containers) {
+      if (c.x + c.w < view.x0 || c.x > view.x1 || c.y + c.h < view.y0 || c.y > view.y1) continue;
+      const hot = G.focus && G.focus.kind === 'loot' && G.focus.c === c;
+      ctx.fillStyle = c.searched
+        ? '#1d1a16'
+        : c.type === 'fridge'
+          ? '#4b5458'
+          : c.type === 'shelf'
+            ? '#4a3a26'
+            : c.type === 'workbench'
+              ? '#3d3a36'
+              : '#5a4229';
+      ctx.fillRect(c.x, c.y, c.w, c.h);
+      ctx.strokeStyle = hot ? 'rgba(214,255,166,0.95)' : c.searched ? 'rgba(120,110,90,0.25)' : 'rgba(220,190,130,0.5)';
+      ctx.lineWidth = hot ? 3 : 2;
+      ctx.strokeRect(c.x + 1, c.y + 1, c.w - 2, c.h - 2);
+      // drawer / door seam
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (c.w > c.h) {
+        ctx.moveTo(c.x + 8, c.y + c.h * 0.5);
+        ctx.lineTo(c.x + c.w - 8, c.y + c.h * 0.5);
+      } else {
+        ctx.moveTo(c.x + c.w * 0.5, c.y + 8);
+        ctx.lineTo(c.x + c.w * 0.5, c.y + c.h - 8);
+      }
+      ctx.stroke();
+      if (c.searched) {
+        ctx.strokeStyle = 'rgba(200,190,160,0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(c.x + 8, c.y + 8);
+        ctx.lineTo(c.x + c.w - 8, c.y + c.h - 8);
+        ctx.moveTo(c.x + c.w - 8, c.y + 8);
+        ctx.lineTo(c.x + 8, c.y + c.h - 8);
+        ctx.stroke();
+      }
+      if (hot) {
+        ctx.font = '700 13px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = '#eaffc8';
+        ctx.fillText(c.label, c.x + c.w / 2, c.y - 8);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- waypoint markers
+  function drawWaypointWorld() {
+    if (G.scene.kind !== 'outside' || !G.map || !G.map.waypoint) return;
+    const wp = G.map.waypoint;
+    if (!isExplored(wp.x, wp.y)) return; // dark targets only get a mark on the map
+    const pulse = (G.time * 1.2) % 1;
+    ctx.save();
+    ctx.translate(wp.x, wp.y);
+    ctx.strokeStyle = `rgba(255,214,90,${(1 - pulse) * 0.6})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22 + pulse * 46, 0, TAU);
+    ctx.stroke();
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = '#ffd45a';
+    ctx.fillRect(-10, -10, 20, 20);
+    ctx.strokeStyle = 'rgba(40,30,5,0.85)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-10, -10, 20, 20);
+    ctx.restore();
+  }
+
+  function drawWaypointEdge() {
+    if (G.mode !== 'playing' || S.mapOpen || G.scene.kind !== 'outside' || !G.map || !G.map.waypoint) return;
+    const wp = G.map.waypoint;
+    if (!isExplored(wp.x, wp.y)) return;
+    const sx = W / 2 + (wp.x - G.cam.x) * G.zoom;
+    const sy = H / 2 + (wp.y - G.cam.y) * G.zoom;
+    if (sx > 80 && sx < W - 80 && sy > 80 && sy < H - 80) return; // on-screen: the world diamond is enough
+    const cx = W / 2;
+    const cy = H / 2;
+    const a = Math.atan2(sy - cy, sx - cx);
+    const tx = Math.cos(a) || 1e-6;
+    const ty = Math.sin(a) || 1e-6;
+    const mx = Math.max(70, W / 2 - 96);
+    const my = Math.max(70, H / 2 - 116);
+    const k = Math.min(mx / Math.abs(tx), my / Math.abs(ty));
+    const ex = cx + tx * k;
+    const ey = cy + ty * k;
+    const dist = Math.hypot(wp.x - G.player.x, wp.y - G.player.y);
+    ctx.save();
+    ctx.translate(ex, ey);
+    ctx.rotate(a);
+    ctx.fillStyle = '#ffd45a';
+    ctx.strokeStyle = 'rgba(30,22,4,0.8)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(20, 0);
+    ctx.lineTo(-11, -12);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-11, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    ctx.font = '700 12px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,228,150,0.92)';
+    ctx.fillText(`${Math.round(dist / 10)}m`, ex - Math.cos(a) * 36, ey - Math.sin(a) * 36);
   }
 
   function drawGround(view) {
@@ -2559,6 +4343,27 @@
 
       ctx.restore();
 
+      // state: calm = small z, hunting = red !; takedown target glows
+      {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 16px ui-monospace, monospace';
+        if (z.alertT > 0) {
+          ctx.fillStyle = '#ff6a4a';
+          ctx.fillText('!', z.x, z.y - r - 18);
+        } else {
+          ctx.fillStyle = 'rgba(170,225,160,0.5)';
+          ctx.fillText('z', z.x + r + 8, z.y - r - 6);
+        }
+      }
+      if (G.focus && G.focus.kind === 'takedown' && G.focus.z === z) {
+        ctx.strokeStyle = 'rgba(150,235,255,0.95)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, r + 11, 0, TAU);
+        ctx.stroke();
+      }
+
       // health bar for tough zombies
       if (z.maxHp > 100 && z.hp < z.maxHp) {
         const w = r * 2.2;
@@ -2602,6 +4407,7 @@
     ctx.fill();
 
     ctx.rotate(p.angle);
+    if (p.crouch) ctx.scale(0.84, 0.84); // hunched, harder to notice
 
     if (p.invuln > 0) {
       ctx.globalAlpha = 0.72 + Math.sin(G.time * 40) * 0.16;
@@ -2620,11 +4426,11 @@
     ctx.stroke();
 
     // torso
-    ctx.fillStyle = '#3f5a3a';
+    ctx.fillStyle = p.crouch ? '#36505a' : '#3f5a3a';
     ctx.beginPath();
     ctx.ellipse(0, 0, r * 0.9, r * 0.78, 0, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(160, 220, 150, 0.25)';
+    ctx.strokeStyle = p.crouch ? 'rgba(150, 225, 255, 0.55)' : 'rgba(160, 220, 150, 0.25)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -2716,8 +4522,8 @@
       sx = mouse.x;
       sy = mouse.y;
     } else {
-      sx = W / 2 + (p.x + Math.cos(p.angle) * 150 - G.cam.x) * ZOOM;
-      sy = H / 2 + (p.y + Math.sin(p.angle) * 150 - G.cam.y) * ZOOM;
+      sx = W / 2 + (p.x + Math.cos(p.angle) * 150 - G.cam.x) * G.zoom;
+      sy = H / 2 + (p.y + Math.sin(p.angle) * 150 - G.cam.y) * G.zoom;
     }
     ctx.strokeStyle = 'rgba(180, 255, 170, 0.75)';
     ctx.lineWidth = 1.6;
@@ -2740,6 +4546,7 @@
   let last = performance.now();
   let fpsFrames = 0;
   let fpsAt = last;
+  let miniAt = 0;
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -2749,6 +4556,11 @@
     if (dt < 0) dt = 0;
     update(dt);
     render();
+    // minimap refresh is throttled: it is a second canvas and does not need 60 Hz
+    if (now - miniAt >= 110) {
+      miniAt = now;
+      if (G.mode === 'playing' || G.mode === 'paused' || G.mode === 'dead') drawMinimap();
+    }
     fpsFrames++;
     if (now - fpsAt >= 500) {
       if (settings.fps) ui.fps.textContent = `${Math.round((fpsFrames * 1000) / (now - fpsAt))} FPS`;
@@ -2768,6 +4580,11 @@
   ui.paused.classList.add('hidden');
   ui.dead.classList.add('hidden');
   ui.hud.classList.add('hidden');
+  ui.map.classList.add('hidden');
+  S.mapOpen = false;
+  S.busy = false;
+  ui.fade.classList.remove('on');
+  hidePrompt();
   requestAnimationFrame(frame);
 
   window.addEventListener('visibilitychange', () => {
@@ -2798,5 +4615,19 @@
     spawn: (t = 'walker', n = 1) => {
       for (let i = 0; i < n; i++) spawnZombie(t);
     },
+    // debug/test helpers for the map + interiors + stealth systems
+    openMap,
+    closeMap,
+    placeWaypoint,
+    removeWaypoint,
+    isExplored,
+    enterBuilding: (b) => enterBuilding(b || G.buildings[0]),
+    leaveBuilding,
+    searchContainer,
+    takedown,
+    die,
+    focus: computeFocus,
+    findPath: (sx, sy, tx, ty) => findPath(G.nav, sx, sy, tx, ty),
+    hasLOS: (x1, y1, x2, y2, r = 8) => hasLOS(x1, y1, x2, y2, r),
   };
 })();

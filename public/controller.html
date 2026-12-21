@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<meta name="theme-color" content="#060807" />
+<meta name="theme-color" content="#050706" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="screen-orientation" content="landscape" />
@@ -14,75 +14,122 @@
 <body>
 <div id="pad">
 
+  <!-- ambient layers -->
+  <div class="ambient" aria-hidden="true"></div>
+
   <!-- controller shell -->
   <svg class="shell" viewBox="0 0 900 480" preserveAspectRatio="none" aria-hidden="true">
     <defs>
       <linearGradient id="shellGrad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#1d261e" />
-        <stop offset="0.45" stop-color="#111813" />
-        <stop offset="1" stop-color="#070a08" />
+        <stop offset="0" stop-color="#333f3a" />
+        <stop offset="0.22" stop-color="#1e2823" />
+        <stop offset="0.55" stop-color="#121814" />
+        <stop offset="1" stop-color="#060908" />
       </linearGradient>
-      <radialGradient id="shellGlow" cx="50%" cy="10%" r="62%">
+      <linearGradient id="shellRim" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="rgba(225,255,215,0.55)" />
+        <stop offset="0.3" stop-color="rgba(132,255,106,0.18)" />
+        <stop offset="0.75" stop-color="rgba(0,0,0,0.35)" />
+        <stop offset="1" stop-color="rgba(0,0,0,0.7)" />
+      </linearGradient>
+      <radialGradient id="shellGlow" cx="50%" cy="6%" r="64%">
+        <stop offset="0" stop-color="rgba(132,255,106,0.2)" />
+        <stop offset="0.55" stop-color="rgba(132,255,106,0.05)" />
+        <stop offset="1" stop-color="rgba(132,255,106,0)" />
+      </radialGradient>
+      <radialGradient id="padGlow" cx="50%" cy="50%" r="50%">
         <stop offset="0" stop-color="rgba(132,255,106,0.14)" />
         <stop offset="1" stop-color="rgba(132,255,106,0)" />
       </radialGradient>
+      <linearGradient id="lightBar" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="rgba(95,232,255,0)" />
+        <stop offset="0.18" stop-color="#63e9ff" />
+        <stop offset="0.5" stop-color="#c8ffb8" />
+        <stop offset="0.82" stop-color="#84ff6a" />
+        <stop offset="1" stop-color="rgba(132,255,106,0)" />
+      </linearGradient>
+      <filter id="softGlow" x="-30%" y="-60%" width="160%" height="220%">
+        <feGaussianBlur stdDeviation="6" result="b" />
+        <feMerge>
+          <feMergeNode in="b" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
     </defs>
+
+    <!-- soft outer shadow -->
+    <path class="shell-drop" d="M450 38 C 338 38 248 50 176 64 C 92 80 42 130 38 224 C 34 318 70 414 112 450 C 146 478 204 476 236 436 C 268 394 292 328 346 310 C 394 294 506 294 554 310 C 608 328 632 394 664 436 C 696 476 754 478 788 450 C 830 414 866 318 862 224 C 858 130 808 80 724 64 C 652 50 562 38 450 38 Z" />
+    <!-- main body -->
     <path class="shell-body" d="M450 30 C 340 30 250 42 178 56 C 96 72 48 122 44 214 C 40 306 74 402 114 438 C 146 464 200 462 230 424 C 262 384 290 318 344 300 C 392 284 508 284 556 300 C 610 318 638 384 670 424 C 700 462 754 464 786 438 C 826 402 860 306 856 214 C 852 122 804 72 722 56 C 650 42 560 30 450 30 Z" />
+    <!-- inner raised faceplate -->
+    <path class="shell-face" d="M450 58 C 352 58 270 68 204 82 C 134 98 96 140 92 222 C 88 302 116 384 150 414 C 174 434 206 432 226 404 C 254 366 286 300 342 282 C 396 264 504 264 558 282 C 614 300 646 366 674 404 C 694 432 726 434 750 414 C 784 384 812 302 808 222 C 804 140 766 98 696 82 C 630 68 548 58 450 58 Z" />
+    <!-- rim light -->
+    <path class="shell-rim" d="M450 30 C 340 30 250 42 178 56 C 96 72 48 122 44 214 C 40 306 74 402 114 438 C 146 464 200 462 230 424 C 262 384 290 318 344 300 C 392 284 508 284 556 300 C 610 318 638 384 670 424 C 700 462 754 464 786 438 C 826 402 860 306 856 214 C 852 122 804 72 722 56 C 650 42 560 30 450 30 Z" />
+    <!-- top green wash -->
     <path class="shell-glow" d="M450 30 C 340 30 250 42 178 56 C 96 72 48 122 44 214 C 40 306 74 402 114 438 C 146 464 200 462 230 424 C 262 384 290 318 344 300 C 392 284 508 284 556 300 C 610 318 638 384 670 424 C 700 462 754 464 786 438 C 826 402 860 306 856 214 C 852 122 804 72 722 56 C 650 42 560 30 450 30 Z" />
+    <!-- warm pad glow under the touchpad -->
+    <ellipse class="pad-glow" cx="450" cy="250" rx="330" ry="185" fill="url(#padGlow)" />
+    <!-- light bar around the touchpad -->
+    <path class="lightbar-blur" d="M318 46 C 380 20 520 20 582 46" />
+    <path class="lightbar" d="M318 46 C 380 20 520 20 582 46" />
   </svg>
 
   <!-- connection strip -->
   <div id="topbar">
     <span id="link"><i id="dot"></i><span id="link-text">connecting…</span></span>
-    <span class="sep">·</span>
-    <span>ROOM <b id="room">----</b></span>
-    <span class="sep">·</span>
+    <span class="sep">/</span>
+    <span class="tb-lbl">ROOM <b id="room">----</b></span>
+    <span class="sep">/</span>
     <span id="latency">— ms</span>
-    <span class="sep">·</span>
+    <span class="sep">/</span>
     <span id="haptic-tag">HAPTICS ON</span>
   </div>
 
-  <!-- touchpad mirrors the game state -->
-  <div id="touchpad">
+  <!-- touchpad mirrors the game state (tap = map) -->
+  <div id="touchpad" role="button" aria-label="Game status and map toggle">
+    <div class="tp-glare" aria-hidden="true"></div>
     <div class="tp-hp">
       <span class="tp-lbl">HP</span>
       <div class="tp-bar"><i id="hp-fill"></i></div>
       <b id="s-hp">100</b>
     </div>
     <div class="tp-stats">
-      <div><b id="s-ammo">12</b><span>AMMO</span></div>
-      <div><b id="s-wave">0</b><span>WAVE</span></div>
-      <div><b id="s-score">0</b><span>SCORE</span></div>
+      <div><span>AMMO</span><b id="s-ammo">12</b></div>
+      <div><span>WAVE</span><b id="s-wave">0</b></div>
+      <div><span>SCORE</span><b id="s-score">0</b></div>
     </div>
   </div>
+  <div id="tp-cap">TOUCHPAD <i>·</i> TAP FOR MAP</div>
 
   <!-- centre buttons -->
   <div id="center-row">
     <button class="mini" id="btnCreate" type="button" aria-label="Toggle haptics"><span>⧉</span><small>HAPTICS</small></button>
     <button class="mini ps" id="btnPs" type="button" aria-label="Toggle fullscreen"><span>PS</span><small>SCREEN</small></button>
-    <button class="mini" id="btnOptions" type="button" aria-label="Pause"><span>≡</span><small>PAUSE</small></button>
+    <button class="mini" id="btnOptions" type="button" aria-label="Pause"><span>≡</span><small>OPTIONS</small></button>
   </div>
 
   <!-- left wing -->
-  <button class="trigger l" id="btnL2" type="button"><b>L2</b><small>DASH</small></button>
+  <button class="trigger l" id="btnL2" type="button"><span class="tr-grip" aria-hidden="true"></span><b>L2</b><small>DASH</small></button>
   <button class="bumper l" id="btnL1" type="button"><b>L1</b><small>WPN ◀</small></button>
 
   <div id="dpad">
-    <button class="dbtn up" type="button" data-dir="up" aria-label="Move up">▲</button>
-    <button class="dbtn right" type="button" data-dir="right" aria-label="Move right">▶</button>
-    <button class="dbtn down" type="button" data-dir="down" aria-label="Move down">▼</button>
-    <button class="dbtn left" type="button" data-dir="left" aria-label="Move left">◀</button>
-    <span class="cap">D-PAD MOVE</span>
+    <div class="dpad-plate" aria-hidden="true"></div>
+    <button class="dbtn up" type="button" data-dir="up" aria-label="Up / menu up">▲</button>
+    <button class="dbtn right" type="button" data-dir="right" aria-label="Right / menu right">▶</button>
+    <button class="dbtn down" type="button" data-dir="down" aria-label="Down / menu down">▼</button>
+    <button class="dbtn left" type="button" data-dir="left" aria-label="Left / menu left">◀</button>
+    <span class="cap">D-PAD <i>·</i> MOVE / NAVIGATE</span>
   </div>
 
   <div class="stick" id="stickL">
     <div class="ring"></div>
-    <div class="knob"></div>
-    <span class="cap">MOVE</span>
+    <div class="knob"><i class="knob-dot"></i></div>
+    <span class="stick-tag">L3</span>
+    <span class="cap">MOVE <i>·</i> L3 CROUCH</span>
   </div>
 
   <!-- right wing -->
-  <button class="trigger r" id="btnR2" type="button"><b>R2</b><small>FIRE</small></button>
+  <button class="trigger r" id="btnR2" type="button"><span class="tr-grip" aria-hidden="true"></span><b>R2</b><small>FIRE</small></button>
   <button class="bumper r" id="btnR1" type="button"><b>R1</b><small>WPN ▶</small></button>
 
   <div id="face">
@@ -94,8 +141,9 @@
 
   <div class="stick" id="stickR">
     <div class="ring"></div>
-    <div class="knob"></div>
-    <span class="cap">AIM · FIRE</span>
+    <div class="knob"><i class="knob-dot"></i></div>
+    <span class="stick-tag">R3</span>
+    <span class="cap">AIM <i>·</i> HOLD R3 INTERACT</span>
   </div>
 
   <!-- portrait hint -->

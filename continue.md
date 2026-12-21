@@ -3,8 +3,17 @@
 Working memory for this project. **Update this file whenever something important changes**
 (new feature, protocol change, port/URL change, bug fixed, pending work).
 
-_Last updated: 2026-12-20 — home screen, device pairing with 4-char verification code, settings;
-pause is game-only and reload always lands on home. Verified via test4.js + ws-verify.js, 0 errors._
+_Last updated: 2026-12-21 (round 2) — outside zombies stay calm by default (idle/roam, sight cones +
+LOS, noise/bullet alerts, A* navigation around buildings/props), full menu navigation with D-pad /
+left stick / arrows + confirm/back across every screen (keyboard, phone, gamepad), phone control
+trimmed to a classic DualSense layout (extra F/C/M row removed; L3 crouch, R3 interact hold, touchpad
+map) and a premium pad redesign. Verified via `final.js` (17/17 ×2) and `new.js` (19/19 ×3),
+0 console errors._
+
+_Superseded notes below refer to the phone `F/C/M` buttons / `#extra-row` and `phone-features.js` /
+`disconnect.js` — those buttons are gone; the harness now lives in `/home/njbruto/.cache/zworldf-harness/`
+and the old `features.js` / `phone-features.js` / `disconnect.js` scripts were replaced by `final.js`
+(17 checks) + `new.js` (19 checks)._
 
 ---
 
@@ -38,7 +47,9 @@ npm run dev          # node --watch server.js
 - Editing anything under `public/` hot-reloads open pages (SSE `/__lr`, `/__lr.js`).
 - The game page never auto-starts from the URL: there is **no `?autostart` hook** (removed — it was
   the one path that started a run without input). `window.ZWORLDF.kioskStart()` is a console/test-only
-  helper (sets `S.kiosk = true` and calls `startRun()`).
+  helper (sets `S.kiosk = true` and calls `startRun()`). `quitToMenu()` and the home page's
+  SINGLE PLAYER button both clear `S.kiosk`, so a debug/kiosk run can never leak "paired" state
+  into a later phone-paired run (it would otherwise silently disable the disconnect pause).
 - Restarting the server: `cd` to project, `(npm start > /tmp/opencode/zworldf.log 2>&1 &)`.
   Do NOT kill via `pgrep -f "server[.]js" | xargs kill` in a shell whose own command line contains
   `server.js` (e.g. `node --check server.js` in the same `&&` chain) — pgrep matches that shell too and
@@ -50,51 +61,50 @@ npm run dev          # node --watch server.js
 |---|---|
 | `server.js` | Express static + routes, room registry, WS relay (`/ws`), QR generation (PNG data URL + terminal), hot reload (fs.watch → SSE), auto free port |
 | `package.json` | deps: express, qrcode, ws |
-| `public/game.html` | game page: canvas, HUD, corner QR, overlays: `#home`, `#pair`, `#settings`, `#start` (ready), `#dead`, `#paused` |
-| `public/css/style.css` | game page styles (incl. home menu, pairing, settings panel, `#fps`) |
-| `public/js/game.js` | entire game: loop, world, weapons, zombies, waves, pickups, particles, audio, input merge, net, screens/pairing, settings |
+| `public/index.html` | game page: canvas, HUD, minimap, corner QR, `#interact` prompt, `#stance`, overlays: `#home`, `#pair`, `#settings`, `#start` (ready), `#dead`, `#paused` (with MAP), `#disc`, `#map` (MAP overlay), `#fade` |
+| `index.html` (repo root) + `.nojekyll` | GitHub Pages entry: redirects to `public/index.html` (static hosting has no WS relay; keyboard mode/menus/map still work) |
+| `public/css/style.css` | game page styles (incl. home menu, pairing, settings, minimap, interact prompt, map overlay, `#fade`, `#fps`) |
+| `public/js/game.js` | entire game: loop, city gen + interiors + scene swap, stealth/loot/map, weapons, zombies, waves, pickups, particles, audio, input merge, net, screens/pairing, settings |
 | `public/controller.html` | DualSense-style phone pad (landscape) + gate with 4-box code entry (`#gate-verify`, `#code-input`, `#code-row`) |
 | `public/css/controller.css` | controller layout; sizes derive from CSS var `--u` (set in JS) |
 | `public/js/controller.js` | touch handling, sticks (pointer capture), button bindings, send loop, latency probe, haptics, fullscreen |
 | `continue.md` | this file |
 | `README.md` | operator docs: run, controls, gameplay, troubleshooting |
 
-Test harness (outside repo, not shipped): `/tmp/opencode/harness/` (puppeteer-core + cached Chrome at
-`/home/njbruto/.cache/puppeteer/chrome/linux-156.0.8078.47/chrome-linux64/chrome`).
-- `test4.js` — **current** end-to-end test: boot→home, pause keys ignored on home, settings
-  (volume/fps persist), Single Player→pair screen (QR, code format, CONTINUE disabled), phone gate →
-  code panel, wrong code rejected, right code → verified → gate closes → ready screen → ✕ starts,
-  stick move, R2 fire, Options pause/resume, quit to menu, Options/P/Esc ignored on home, re-pair
-  auto-continue, death saves BEST, ✕ restarts, reload mid-run → home. Two browser instances
-  (game 1280×800, phone 892×412 landscape).
-- `ws-verify.js` — raw WS protocol test: unverified `in` dropped, wrong code → `left`, correct code
-  (case/space-insensitive) → `{ok:true}` + `peer.verified`, input passes after verify, 5 wrong tries
-  closes socket (4003), verified controller leaving drops `verified` to 0.
-- `test3.js` — older pad-only test for the pre-home flow (expects ✕ to start directly from the menu,
-  no code). Superseded by `test4.js`; pad-only details (D-pad, weapon cycle, reload, dash, haptics,
-  portrait hint) are there if needed.
-- `keyboard.js` — keyboard mode: `PLAY WITH KEYBOARD` under the QR (position/width), ready screen,
-  Enter starts, badge `KEYBOARD`, corner QR hidden, WASD/mouse/R control, P/Enter pause, quit clears
-  the mode, death restart keeps it, 0 console errors.
-- `phone-smoke.js` — phone path regression after the keyboard option: verify → ready → ✕ start →
-  drop → reconnect panel + new code → new phone verifies → ✕ resumes, 0 console errors.
-- `gun.js` — weapon HUD figure: starts a kiosk run, screenshots all four profiles, verifies the canvas
-  has real drawn pixels, recoil/muzzle-flash and reload frames, empty-mag tint, HUD hidden on menus,
-  0 console errors.
-- `disconnect.js` — controller-drop regression: verified phone closed mid-run → game pauses
-  (`G.mode='paused'`, `G.disc=true`), `#disc` overlay shows QR + room + a **new** 4-char code matching
-  `/api/session`, old code rejected, P/Enter/Space can't resume, new phone + new code → `#paused`
-  overlay ("Device reconnected…"), ✕ resumes and R2 fires; drop from a manual pause also enters disc
-  mode and rotates again; QUIT TO MENU works from `#disc`.
-- `reload.js` — reload/boot regression: `?autostart=1` URL stays on home, reload mid-run with verified
-  phone stays on home for 5 s (never auto-starts/pauses) while the phone auto re-verifies, Single
-  Player auto-continues afterwards, reload while paused → home, brand-new tab → home with 0 verified,
-  menu canvas is a flat dark backdrop (no world drawn).
-- `stress.js` — 60+ zombies, sustained mouse fire, wave clear → next wave, fps, errors; starts via
-  `ZWORLDF.kioskStart()` on `/`.
-- Test extras on the game page: `window.ZWORLDF.{state, session, settings, start, kioskStart, showScreen, spawn(type,n)}`.
-  **Uses two browser instances** (one per "device"): background tabs freeze rAF, so one browser cannot
-  simulate both sides.
+Test harness (outside repo, not shipped): `/home/njbruto/.cache/zworldf-harness/` (puppeteer-core +
+cached Chrome at `/home/njbruto/.cache/puppeteer/chrome/linux-156.0.8078.47/chrome-linux64/chrome`).
+The cache dir survives `/tmp` wipes; if missing recreate with
+`mkdir -p /home/njbruto/.cache/zworldf-harness && cd /home/njbruto/.cache/zworldf-harness && npm i puppeteer-core@24`.
+- `final.js` — **current** regression (17 checks): boots home, 8 buildings/interiors/zoom, hold F
+  door + no interact chaining, crouch-walk SILENT TAKEDOWN, container search, keyboard map overlay
+  (M/arrows/Enter/R), exit + waypoint arrival, MAP buttons on pause/home, full phone pairing +
+  verification, controller layout (all DualSense controls, no extra row) + L3 crouch toggle, R3 hold
+  interact at a door, touchpad map + left stick crosshair + ✕/□ waypoint + Options close, touchpad
+  open/close, disconnect pause + rotated code + re-verify + ✕ resume, reload → home + silent
+  re-verify, 0 console errors.
+- `new.js` — **current** round-2 checks (19): keyboard arrows on home → settings (slider ±5,
+  checkbox toggle, RESET/BACK left/right, BACK returns home), Options/Esc back, pair/ready arrow
+  select + Enter default PLAY/START, pause arrows (MAP / QUIT TO MENU) + Enter + Esc resume, pause →
+  MAP → Esc back → Esc resume, dead screen arrows + no-selection Enter restart, outside AI (calm idle
+  behind player, roam goal without chasing, sight cone alert + chase, gunshot noise alert, alerted
+  runner A* path around a building), phone D-pad on ready/home/pause, L3 crouch + lit badge + drag
+  doesn't toggle, R3 click ring + door enter, touchpad map toggle, no console errors, layout overlap
+  assertions. Screenshots go to `/tmp/opencode/new-*.png`.
+- Earlier harnesses (`features.js` 27/27, `phone-features.js` 15/15, `disconnect.js` 9/9,
+  `ws-verify.js`, `stress.js`, `reload.js`, `gun.js`, `keyboard.js`, `phone-smoke.js`) predate the
+  button removal/menu navigation; behaviours are re-covered by `final.js`/`new.js`.
+
+Launch headless with `--disable-background-timer-throttling --disable-backgrounding-occluded-windows
+--disable-renderer-backgrounding` (new.js does) to avoid phone rAF throttling when two pages are open.
+When staging an interior stealth test, pin `z.home = { x: z.x, y: z.y }` on the target (patrol walks
+toward `home + wanderA*wanderR` and overwrites `z.angle`) and face parked zombies into their corner
+so their sight cone cannot catch the player; otherwise the takedown test is flaky.
+- Test extras on the game page: `window.ZWORLDF.{state, session, settings, start, kioskStart, showScreen, spawn(type,n), openMap, closeMap, placeWaypoint, removeWaypoint, isExplored, enterBuilding(b), leaveBuilding, searchContainer, takedown, die, focus, findPath(sx,sy,tx,ty), hasLOS(x1,y1,x2,y2)}`.
+  Pair room/code for a test must be read from the game page (`#pair-room`, `#pair-code`), NOT
+  `/api/session` (that creates a new room when called without `?room=`).
+  **Uses separate browser contexts** (one per "device"): background pages can throttle rAF, so one
+  page cannot reliably simulate both sides. Kiosk runs set `S.kiosk = true`; reload the game page
+  before phone-pairing tests so the run starts from a clean non-kiosk home screen.
 
 ## Networking protocol (`/ws`)
 
@@ -104,7 +114,7 @@ gets a room with **that exact code** (`ensureRoom`) so halves never land in diff
 
 | Direction | Message |
 |---|---|
-| controller → game | `{t:'in', mx,my, ax,ay, f:0/1, r:0/1, d:0/1, s:0/1, w:-1/0/1, p:0/1}` — **dropped by server unless the socket is verified** |
+| controller → game | `{t:'in', mx,my, ax,ay, f:0/1, r:0/1, d:0/1, s:0/1, w:-1/0/1, p:0/1, i:0/1, c:0/1, m:0/1}` — **dropped by server unless the socket is verified** |
 | controller → server → controller | `{t:'verify', code}` → `{t:'verified', ok:true}` or `{t:'verified', ok:false, left}` |
 | controller → server → controller | `{t:'ping', ts}` → `{t:'pong', ts, srv}` (RTT shown on phone) |
 | game → controllers | `{t:'state', hp, ammo, wave, score, kills, st}` (10 Hz) |
@@ -115,8 +125,12 @@ gets a room with **that exact code** (`ensureRoom`) so halves never land in diff
 | server → game | `{t:'joined', room, role:'game', code, peers, verified:0}` — a game join/reload always resets `room.verified` first |
 | server → controllers | `{t:'peer', game:bool, n, verified?:false}` (`verified:false` = game page (re)loaded, device must re-verify) / `{t:'joined', room, role:'controller', game:bool}` |
 
-Input fields: `mx,my` move stick; `ax,ay` aim stick; `f` fire; `r` reload edge; `d` dash edge;
-`s` start edge; `w` weapon cycle edge (+1 next / −1 prev); `p` pause edge.
+Input fields: `mx,my` move stick; `ax,ay` aim stick; `f` fire (hold); `r` reload edge; `d` dash edge;
+`s` start edge (+ place waypoint in the map); `w` weapon cycle edge (+1 next / −1 prev); `p` pause edge
+(+ close the map); `i` interact hold (enter/exit door, search container, takedown); `c` crouch edge;
+`m` map open/close edge. `mx,my,ax,ay,f,i` need a live controller (`ctrlLive`); edges are consumed
+regardless (keyboard/gamepad feed the same flags). The send loop clears `c/m/r/d/s/p/w` after each
+send; only `i` stays held. Map overlay uses `s` = place, `r` = remove, `p` = close, `mx/my` = crosshair.
 
 Pairing code: 4 chars from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no `0/O/1/I`), guaranteed at least one
 letter + one digit, generated per room (`room.code`). `/api/session` and the game `joined` message
@@ -138,26 +152,88 @@ refuses to send `in` while `!verified`.
 | L2, ○ | Dash |
 | □ | Reload |
 | L1 / R1, △ | Previous / next owned weapon |
-| ✕ | Start / restart / resume |
-| Options ≡ | Pause / resume |
+| ✕ | Confirm / default action in menus · start / restart / resume · place waypoint in map |
+| Options ≡ | Pause / resume · back out of a menu · close map |
 | Create ⧉ | Toggle haptics (persisted in `localStorage` `zworldf.haptics`) |
 | PS | Fullscreen toggle + wake lock |
-| Touchpad | Mirrors game state (HP bar, ammo, wave, score) |
+| Touchpad | Mirrors game state (HP bar, ammo, wave, score); tap = open/close map (`m`) |
+| **R3** (press right stick still ~150 ms, `#stickR.clicked`) | Interact hold (`i`) — door enter/exit, search container, takedown; drag past 12 px cancels into normal aim |
+| **L3** (press left stick still ~150 ms, `#stickL.lit` toggled) | Crouch toggle (`c` edge); `.lit` badge mirrors crouched state; dragging does not toggle |
+| D-pad / left stick in menus | Move the `.nav-focus` highlight (D-pad sets `mx/my` = ±1, overriding stick) |
 
 Phone layout is landscape; portrait shows a "rotate your phone" overlay. First tap on the gate
 requests fullscreen and opens the code entry (4 boxes over a hidden `#code-input`, auto-submits at
-4 chars); the gate closes 320 ms after `{t:'verified', ok:true}`. Keyboard fallback: WASD, mouse
-aim/click fire, R reload, Space dash, Tab / 1–4 weapon, P/Esc pause, Enter start, Q toggle QR (in-game only).
-Native gamepad (standard mapping): L-stick move, R-stick aim, R2 fire, □ reload, ○/L2 dash,
-L1/R1 weapon, ✕ start, Options/Create pause, D-pad move.
+4 chars); the gate closes 320 ms after `{t:'verified', ok:true}`. Keyboard fallback: WASD/arrows
+move, mouse aim/click fire, R reload, Space dash, Tab / 1–4 weapon, F/E hold interact, C crouch,
+M map, P/Esc pause/back, Enter confirm/start (or place waypoint in map), R remove waypoint in map,
+Q toggle QR (in-game only). Keyboard/mouse, phone and gamepad all feed the same `merged` input and
+the same menu highlight.
+Native gamepad (standard mapping): L-stick/D-pad move, R-stick aim, R2 fire, □ reload, ○/L2 dash,
+L1/R1 weapon, ✕ start / place waypoint, Options/Create pause / close map, R3 interact hold, L3
+crouch toggle, touchpad click (btn 16/17) map toggle, D-pad/left stick moves the map crosshair.
 
 ## Game design constants (`public/js/game.js`)
 
-- World 3600×3600, camera zoom 1.3, player speed 238, dash 980 px/s for 0.15 s (cd 1.9 s), HP 100.
+- World 3600×3600, camera zoom out 1.3 / interior zoom in 1.95 (`G.zoom` lerps to `ZOOM_IN` 1.95 or
+  `ZOOM_OUT` 1.3), player speed 238, dash 980 px/s for 0.15 s (cd 1.9 s), HP 100.
 - Weapons: pistol (∞ reserve), smg, shotgun, rifle — pickups grant weapon + 3 mags.
 - Zombies: walker (58 hp), runner (36 hp, fast), brute (300 hp, from wave 3). HP scales +7%/wave.
-- Waves: `round(7 + wave*3.4)` spawns, 4.2 s intermission, +18 HP and an ammo drop on clear, weapon drop every 2nd wave.
+- Waves: `round(7 + wave*3.4)` spawns, 4.2 s intermission, +18 HP and an ammo drop on clear, weapon drop every 2nd wave. Waves pause while `G.scene.kind === 'interior'`.
 - Pickups: 10% ammo, 6% med (+35 HP), 4% weapon.
+- **City**: 8 buildings on a 3×3 grid (600/1800/3000 cells, ±130 jitter, spawn cell empty), types
+  `house / garage / store` cycling; footprint 380–500 × 250–380; `doorFor(b)` puts one door per
+  building on a random side; buildings are solid AABB walls outside and revealed within
+  `max(w,h)/2 + 330` px of the player (`+15` score, banner `NAME DISCOVERED`).
+- **Interiors**: house 1280×880, garage 1040×760, store 1360×920; outer walls + partitions with
+  doorway gaps; containers/furniture are wall rectangles too; exit at `(w/2, h-54)`, entry 72 px above
+  it; 1–3 stealth zombies in a garage, 2–4 in houses/stores (25% runners); 6 containers in garages,
+  9 in houses+stores. Interior state persists on `b.interior` (killed zombies stay dead, searched
+  containers stay searched).
+- **Map/fog**: `G.map = {explored: Uint8Array(30×30), waypoint}` with `MAP_CELL = 120`; `revealAt(x,y,380)`
+  each outside frame and on exit; spawn clearing 430 at build; `isExplored(x,y)`; `revealBuilding(b)`
+  marks the footprint ±60 px.
+- **Stealth**: crouch speed ×0.52; standing footsteps (speed > 46, not crouched) `makeNoise(…, 280)`;
+  **crouch-walking is silent** (no noise). Gunshot `makeNoise(…, 560, 'shot')` (alertT 9 s, otherwise 5.5 s).
+  Stealth zombies see `d < 250` in a ±1.05 rad front cone, or contact `d < r+p+26` from front/side, or
+  bumping `d < r+p+6`; sneaking up from **directly behind** (`|angDiff| ≥ 1.95`) is safe until contact
+  and gives the takedown prompt. Unaware = slow wander (0.32× speed, 40–120 px around `home`).
+- **Outside zombies (calm by default)**: `spawnZombie` sets `stealth:false`, `speed` 62/152/50
+  (walker/runner/brute), `view` 300/380/280, `cone` 1.05/1.3/0.95, `roamT = rand(0.4, 2.8)`,
+  `roamGoal:null`, `path:null`, `pathIdx:0`, `repathT`, `goalX/Y`, `stuckT`. Calm behaviour: while
+  `roamT > 0` stand and look around (`angle += sin(t)*0.35*dt`); else `pickRoamGoal(z)` picks a random
+  reachable point 170–640 px away (nearestWalkable) and `zombieSteer` walks there at `0.34×speed`;
+  arrival resets `roamGoal/path` and `roamT = rand(1.6, 5.4)`. Detection per frame: `saw` if
+  `d < touch+16`, or `d < view*(p.crouch?0.62:1)` and (`|angDiff|<cone` or `d<64`) and
+  `hasLOS(z,p,8)`; sight sets `alertT ≥ 5.5` + `lastX/lastY=p`; while alert and seen
+  (`d < view*1.3 && hasLOS`) `alertT ≥ 2.4` and tracks the player; otherwise `alertT -= dt` and at
+  0 resets roam state (`roamT = rand(0.8,2.4)`). `makeNoise` (shot `r=560` → hear `r*1.2`, step
+  outside 150 every 0.36 s when standing + moving >90, interior standing 280) sets outside
+  `alertT ≥ 4.2`/shot 8 and `lastX/lastY = noise ±34`, clearing `roamGoal/path`. Bullet hits set
+  `alertT ≥ 8` + `lastX/lastY=p`. Alerted zombies chase `lastX/lastY`; if never had LOS they arrive
+  and drop to `alertT ≤ 1.1`, calmed at 0. Walkers only melee when alerted; attack anim/knockback/
+  separation unchanged (wobble gait added). HUD marker in world: `z` when calm, `!` when alerted
+  (`drawZombies`).
+- **Navigation grid + A* (`G.nav`)**: `buildNavGrid(w,h,cell,pad,blockers)` marks cells within
+  `pad` of any wall/obstacle as blocked (blockers = `G.walls` rects + `G.obstacles` circles);
+  cell size/pad = outside 80/22 (built in `buildWorld` and stored on `G.outside`), interior 46/15
+  (built in `generateInterior`; `enterBuilding`/`leaveBuilding` swap `G.nav`). `findPath(nav,
+  sx,sy,tx,ty)` A* 8-dir (no corner cutting, binary heap), returns smoothed waypoints (`nearestWalkable`
+  snaps start/goal). `zombieSteer(z,tx,ty,speed,dt)`: straight line when `hasLOS(z,tx,ty,8)`,
+  otherwise follow cached `z.path` from `z.pathIdx` (repath every `0.55–1.1 s` or when target moved
+  > 70 px from `goalX/goalY`), advance within 26 px, smooth velocity; stuck detection (`stuckT > 0.45`
+  without ≥ 4 px progress) → drop path + short sideways knock so zombies slide off corners.
+- **Interact** (`computeFocus`, hold): takedown (crouch, within 66 px, behind, 0.18 s, +30 score, no
+  noise) > loot (78 px, 0.45 s) > exit (84 px, 0.85 s); outside: enter (96 px, 0.85 s, per-building key).
+  `S.busy` during fades (250 + 70 + 250 ms); `S.interactLatch` forces the interact key to be released
+  after every action/fade so holding it never chains enter→exit.
+- **Loot** (`searchContainer`, +5 score per search): houses/stores 55% food (+15 HP or +20 score at
+  full HP), 17% ammo (needs an owned non-pistol gun), 3% weapon, else EMPTY; garages 42% ammo
+  (rich: 65% grant a weapon if none owned, owned guns get ×2 mag), 16% weapon (random smg/shotgun/rifle
+  + 2 mags), 24% food, else EMPTY. Clearing a house (all interior zombies dead) → `CLEARED` +75 and a
+  med pickup at the player.
+- **Waypoint**: `G.map.waypoint`; drawn as pulsing world diamond + off-screen edge arrow with metres
+  when explored; as grey `+` labelled `MARK` when unexplored. Reached within 110 px outside → cleared,
+  banner `WAYPOINT REACHED`, +25 score.
 
 ## Decisions / gotchas
 
@@ -170,17 +246,48 @@ L1/R1 weapon, ✕ start, Options/Create pause, D-pad move.
   weapon pickups (`collect` sets `mag = w.mag`, `res += 3 mags`). Do not refill starting mags —
   `ownsWeapon()` keys off `mag>0 || res>0`, so full starting mags would hand out free guns.
 - Controller pad is laid out in % of viewport + sizes in `calc(var(--u)*N)`, where JS sets
-  `--u = min(vw/100, vh/53.33)`. Key positions (landscape): triggers top 1.2% at the corners, L1/R1
-  top 9% at 15.5% from each side, D-pad left 15.5% top 20%, face diamond right 15.5% top 19%,
-  sticks bottom 6% at 3.2% from the sides, touchpad top 7.4% centred, centre row top 26.5%.
+  `--u = min(vw/100, vh/53.33)`. Current layout (landscape, 100×53.33u): top strip top 0.8%
+  centred (glass pill), triggers top 1.3% left/right 1.4% 10.6×5.9u, bumpers top 15.8%
+  left/right 12.6% 9.6×3.15u, D-pad left 12.6% top 29.8% 15.6u, face diamond right 12% top 28.4%
+  17.4u (buttons 7.3u), sticks bottom 8.2% left/right 3% 15u with `L3`/`R3` badge + captions,
+  touchpad top 8.2% centred 26.8×9.4u with `#tp-cap` at 26.1%, centre mini row top 32.4%
+  (`#center-row`: Create / PS / Options), brand bottom 16.6% + speaker grille bottom 9.4% centred.
   Safe-area insets (`--sl/--sr`) added to left/right offsets. Portrait shows `#rotate` overlay.
+  Visual layers: SVG shell gradients (`#shellGrad/#shellRim/#shellGlow/#lightBar`, lightbar arc +
+  glow above touchpad, pad glow), ambient radial animation, subtle scanlines, glass touchpad with
+  glare + HP bar/stats, glossy face buttons tinted per button (`--c`), recessed D-pad plate, glowing
+  ring/ticks on sticks, pressed/clicked/active/lit states.
 - Screens live in `S.screen` = `home | pair | settings | ready | play`. `G.mode` stays
   `ready | playing | paused | dead`. `showScreen(name)` toggles `#home/#pair/#settings/#start` and,
   when browsing, hides `#dead/#paused/#hud`. `G.mode` is only `playing` on the `play` screen.
-- **Pause is a game-only action.** In `ready` mode `update()` ignores `input.pause` entirely; only
-  `input.start` navigates (home → pair; pair → ready if `S.verified > 0`; ready → `startRun()`).
-  `togglePause()` also guards `G.mode === 'playing' && S.screen === 'play'`. On dead, start/pause
-  restart after 450 ms (`G.deadAt`). On home/pair/settings, Options/P/Esc do nothing.
+- **Menu navigation (`menuNav`, arrows/D-pad/left stick + confirm/back)**: `menuOverlayRoot()`
+  returns `ui.disc` while paused+disc, `ui.paused` while paused, `ui.dead` when dead, else
+  `ui.home / ui.pair / ui.settings / ui.start` for screens; `null` while playing or map open.
+  `updateMenus()` runs right after the `S.busy` return and before the `G.mode === 'paused'` early
+  return. `menuItems(root)` = visible enabled `button, input` (non-hidden, non-text, rect ≥ 2 px;
+  setting rows' inputs included, `.set-row` highlighted together via `closest`). Direction comes from
+  `input.mx/my` (≥ 0.5, single axis) with 380 ms initial delay + 130 ms repeat; when no item is
+  focused the first direction selects `items[0]`, otherwise `moveMenuFocus` picks the best spatial
+  candidate in that direction (`primary + 2.1*secondary`), wrapping to the far side if none. On a
+  range input left/right adjusts `value ± step` and dispatches `input`; on a checkbox left/right or
+  confirm clicks it; confirm on a button `.click()`s it. With nothing focused, confirm calls
+  `activateMenuDefault(root)`: home → `#btn-single`, pair → `#pair-continue` if enabled else
+  `#pair-keyboard`, settings → `#set-back`, ready → `#start-btn`, paused → `togglePause()`, dead →
+  `#restart-btn` (once the overlay is visible), disc → nothing. Back (`input.pause` / Esc / Options)
+  calls `menuBack(root)`: settings → back, pair → back, paused → `togglePause()`, ready → back to
+  pair unless keyboard mode, others no-op. **Confirm/back are edge-latched** (`menuNav.startHeld` /
+  `pauseHeld`, synced to raw input when `menuRoot` is null) so a held ✕ through a screen change
+  (e.g. QUIT TO MENU → home) never auto-activates the next screen's default; the latches are also
+  synced from raw input while the map is open, so a held Options that closes the map does not
+  immediately resume the pause underneath. `clearMenuFocus()`
+  removes `.nav-focus` from the item and `.set-row` and is called from `showScreen`, `resetRun`,
+  `startRun`, `togglePause`, `die`, `enterDisconnectPause`, `leaveDisconnectPause`, `openMap`,
+  `closeMap`. Keyboard: Arrow/WASD via `keys`, Enter **or Space** sets `ctrl.start = true` in menus
+  (Space also still dashes in play); Esc sets `ctrl.pause`; keydown `repeat` ignored. Gamepad:
+  `pollGamepad` sets `pad.mx/my` from left stick / D-pad, `padHeld.cross/opt` edge-triggers
+  `pad.start`/`pad.pause`. Pause overlay hint mentions arrows; `#paused`/`#dead`/`#start`/menus have
+  `.nav-hint` lines in `public/index.html`; `.nav-focus` style in `style.css` (green outline/glow,
+  menu buttons slide 5 px, big buttons ring, settings rows tint + left bar).
 - **Controller disconnect = paused + rotated code**: when `S.verified` drops from >0 to 0 while
   `G.mode` is `playing` or `paused` (and not kiosk), `enterDisconnectPause()` sets
   `G.mode='paused'`, `G.disc=true`, hides `#paused`, shows `#disc` (full-screen overlay: QR, room,
@@ -203,6 +310,67 @@ L1/R1 weapon, ✕ start, Options/Create pause, D-pad move.
   idle bob (`G.time`), an ammo tick bar, and an empty-mag red tint. A rounded translucent backing
   plate keeps it readable over the world. It is a plain side profile pointing right — the player's
   actual aim direction is unaffected.
+- **City / interiors / scene swap**: `G.scene = {kind:'outside'|'interior', b}`, `G.bounds = {w,h}`.
+  Active arrays (`zombies, walls, obstacles, decor, decals, containers, pickups`) are swapped by
+  `stashScene()` / `loadScene(bundle)` between `G.outside` and `b.interior` (same bundle objects, so
+  state persists). `enterBuilding(b)`/`leaveBuilding()` fade `#fade` (250 ms) → swap scene/player
+  position/zoom → reveal → unfade; `S.busy` blocks input/update during the transition; both are
+  refused unless `G.mode === 'playing'`. On enter: `p.angle=-π/2`, zoom snaps to 1.95; on exit:
+  player at `door + normal×52`, 1.2 s invuln, `revealAt(p, 380)`. Waves pause inside buildings;
+  outside wave zombies are frozen (not updated) while inside. `collideWalls(ent)` pushes circles out
+  of `G.walls` (buildings outside; outer ring + partitions + furniture + containers inside); bullets
+  die on `G.walls`. Debug `ZWORLDF.enterBuilding(b)` calls it directly (during `play`, not busy).
+- **Interact hold + latch**: `computeFocus()` picks at most one `G.focus` (`takedown > loot > exit`
+  inside; `enter` outside) with a `key`; `update()` accumulates `G.focusHold` while
+  `input.interact`, resets on key/focus change, and calls `executeFocus()` at `hold`. **`S.interactLatch`**
+  is set on every execute and forces the key to be released before a new hold starts — otherwise
+  holding F at a door would enter and then immediately exit again at the entry point (which is 72 px
+  from the exit, inside the 84 px exit radius). `G.focus` is also cleared on scene switches.
+- **Stealth tuning (important)**: crouch-walking makes **no noise**; standing footsteps alert at
+  280 px. The sneaking-from-behind rule (`|angDiff| ≥ 1.95`) means contact alert must NOT fire from
+  directly behind until `r+p+6`; otherwise the zombie turns to face you before the takedown prompt
+  (66 px) can be used. The alert check is `(d<250 && inFront) || (!behind && d<r+p+26) || d<r+p+6`.
+  Crouch = 0.52× speed, 0.84× visual scale, cyan torso, `#stance` badge. Takedown kills instantly
+  (no noise, +30); alerted stealth zombies chase and decrement `alertT`; `makeNoise` only inside.
+  Tested with real `d`-key crouch-walking behind a frozen zombie (stays unalerted, prompt appears).
+- **Map overlay** (`#map`, 1600×1000 `#map-canvas` letterboxed world square; `S.mapOpen`,
+  `S.mapWasPlaying`, `S.mapCursor`): `openMap()` only on screens `home|ready|play`, not dead/disc/busy;
+  opening while `playing` pauses (`S.mapWasPlaying=true`), hides `#paused`, shows the map; closing
+  resumes (0.6 s invuln) or returns to pause/home. Input while open (`updateMap`): stick/WASD/arrows
+  move the `+` at 950 px/s, mouse hover/move also; `interact/start/Enter/click` = `placeWaypoint()`;
+  `reload/R/#map-remove` = `removeWaypoint()`; `pause/Esc/#map-close/M` = close. `M`/phone `m`/gamepad
+  touchpad toggles it and `input.map` is handled before the paused/home branches. On the phone the
+  map's own controls are: left stick move, ✕ (`s`) place, □ (`r`) remove, Options (`p`) close —
+  ○ is dash on the phone/gamepad so the map hint says `OPTIONS / ESC — CLOSE`. Phone touchpad tap
+  mirrors `map` (`m`).
+- **Fog / waypoint rendering**: minimap `#minimap` is a 380×380 canvas in the top-left HUD, redrawn
+  from `frame()` every ~110 ms while `playing|paused|dead` (hidden in `ready` and on boot/menus).
+  Outside: explored cells (30×30 grid), discovered building footprints + door dots, explored waypoint
+  = yellow diamond / unexplored = grey `+`, player arrow at the real position. Inside: floor plan,
+  walls, containers amber (grey once searched), cyan exit, player, building name. Map overlay draws
+  the same plus `DISCOVERED — SET WAYPOINT` / `UNEXPLORED — MARK ONLY` labels and the crosshair.
+  World rendering: pulsing diamond + `drawWaypointEdge` screen-edge arrow with metres when explored;
+  a grey `+` in the world when only marked. `placeWaypoint()` sets `G.map.waypoint = {x,y}` at the
+  cursor (clamped to world); arrival check only runs outside (within 110 px).
+- **GitHub Pages**: repo-root `index.html` meta-refreshes + `location.replace('public/index.html')`;
+  `public/index.html` uses relative `css/style.css` + `js/game.js` paths (still fine when served at
+  `/` by Node) and keeps `/__lr.js` (404s harmlessly on Pages). `.nojekyll` at the root stops Jekyll
+  from processing `node_modules`. Static Pages has no `/ws`/`/api/session` — keyboard mode, menus,
+  settings and the map run; pairing shows "session unavailable".
+- **Phone survival controls (round 2 — extra row removed)**: `#extra-row`, `#btnInteract`,
+  `#btnCrouch`, `#btnMap` and their CSS/hold bindings are deleted. `makeStick(root, opts)` detects a
+  press-without-drag: on pointerdown with `opts.onStillHold`, a 150 ms timer fires if the pointer
+  moved ≤ 12 px — it adds `.clicked` to the stick, recentres the knob, sends zero axis and calls
+  `onStillHold`; moving > 12 px before 150 ms cancels the click and applies normal drag; after firing,
+  dragging > 12 px calls `onStillRelease` and resumes the stick. Raw pointermove (not just
+  `pointerdown`) starts the drag, so the first 150 ms of an L3/R3 press sends no axis. Left stick:
+  `onStillHold` sets `input.crouch=true` (edge, cleared after send) and toggles `.lit` on `#stickL`.
+  Right stick: `onStillHold` sets `input.interact=true` (held in `input`, stays 1 while `.clicked`),
+  `onStillRelease` (and pointer up/cancel/lost capture) clears it. `#touchpad` pointerdown sets
+  `input.map=true`, adds `.tap` for 180 ms. `send` payload still carries `i/c/m`; `c,m` cleared after
+  send, `i` stays held; all reset on unverified/visibility change (also removes `.pressed/.clicked/
+  .active/.tap`). Labels: `L3`, `R3` badges on sticks, captions `MOVE · L3 CROUCH`, `AIM · HOLD R3
+  INTERACT`, `TOUCHPAD · TAP FOR MAP`, `D-PAD · MOVE / NAVIGATE`.
 - **Keyboard mode (`S.keyboard`)**: `#pair-keyboard` (dashed button under the QR, same width as the QR
   column) sets `S.keyboard = true`, updates the badge and calls `showScreen('ready')`; the ready
   message switches to "Keyboard mode — press ENTER or click START to begin". `startRun()` shows the
@@ -243,8 +411,38 @@ L1/R1 weapon, ✕ start, Options/Create pause, D-pad move.
 
 ## Status
 
-Done & verified (`test4.js`, `ws-verify.js`, `stress.js`, `reload.js`, `disconnect.js`, `gun.js`,
-`keyboard.js`, `phone-smoke.js`, 0 console errors):
+Done & verified (`/home/njbruto/.cache/zworldf-harness/final.js` 17/17 ×2, `new.js` 19/19 ×3;
+0 console errors):
+- **Random city + interiors**: 8 buildings (houses/garages/stores) on a 3×3 grid, doors on random
+  sides, procedural interiors with walls/furniture/containers/stealth zombies; hold F/E/R3/phone-F at
+  a door → fade to black → zoomed-in interior; hold at the exit → back outside; interact latch
+  prevents enter→exit chaining; waves wait while inside.
+- **Stealth**: crouch toggle (C / L3 stick click) slows and silences footsteps; standing footsteps
+  alert at 280 px; interior sight cones + contact rules; crouch-walking behind an unaware zombie
+  shows `SILENT TAKEDOWN` and kills silently (+30); gunfire wakes the house; clearing a house gives
+  `CLEARED` +75 and a med drop.
+- **Loot**: hold interact at fridges/drawers/shelves/cabinets/workbenches — food, ammo (needs a gun),
+  rare weapons in houses/stores; garages give ammo (rich), weapons and magazines.
+- **Minimap + fog of war**: top-left minimap, unexplored cells dark, walking reveals 380 px around
+  you, approaching a building reveals its footprint/door/name (+15), interior floor plan view.
+- **Map overlay + waypoints**: M / phone M / touchpad tap / gamepad touchpad / `OPEN MAP` on home and
+  pause; crosshair moves with stick/WASD/arrows/mouse (phone left stick and gamepad stick/D-pad too);
+  place (Enter/F/click/✕), remove (R/□/button), close (Esc/M/Options); waypoint shown fully only in
+  explored areas (world diamond + edge arrow + metres), unexplored = grey `MARK`; clears on arrival
+  (+25) or removal; opening mid-run pauses and closing resumes.
+- **Phone pad (round 2)**: classic DualSense layout only — L3 (press left stick) crouch toggle,
+  R3 (press right stick) interact hold, touchpad tap map; no extra buttons. Redesigned visuals:
+  layered shell, glowing light bar, glass touchpad mirror, tinted glossy face buttons, recessed
+  D-pad, ringed sticks, speaker grille + wordmark, pressed/clicked/lit feedback.
+- **Outside zombie AI (round 2)**: calm idle/roam at random intervals, sight cone + LOS gated by
+  crouch, proximity/touch, noise (gunfire/steps) and bullet alerts, last-known-position chase with
+  decay, A* grid navigation around buildings/props with repath + stuck recovery; interior stealth
+  rules unchanged.
+- **Menu navigation (round 2)**: D-pad / left stick / arrow keys / WASD move a glowing `.nav-focus`
+  highlight on home, pair, settings, ready, pause, dead and reconnect overlays; ✕/Enter/Space
+  confirms focused item or screen default; Options/Esc backs out (and resumes from pause when
+  nothing is focused); edge-latched confirm/back; left/right adjusts sliders & toggles settings.
+- **GitHub Pages entry**: root `index.html` → `public/index.html`, relative asset paths, `.nojekyll`.
 - **Keyboard option**: `PLAY WITH KEYBOARD` under the pairing QR starts a controller-free run on
   keyboard + mouse (`KEYBOARD` HUD badge, no code, no disconnect pause).
 - **Weapon HUD figure**: bottom-right gun profile for every weapon with recoil, muzzle flash, reload
@@ -276,5 +474,10 @@ Done & verified (`test4.js`, `ws-verify.js`, `stress.js`, `reload.js`, `disconne
 - `README.md` and this file updated.
 
 Possible next steps (not requested yet):
-- Multiplayer, weapon icons on the pad, more enemy types, an on-screen legend of the pad mapping
-  in the pause overlay, a settings option for controller sensitivity.
+- Multiplayer, weapon icons on the pad, more enemy types, a settings option for controller sensitivity,
+  more interior/building variety.
+- Earlier raw-WS checks (`ws-verify.js`, `stress.js`, `reload.js`, `gun.js`, `keyboard.js`) were not
+  in the cached harness dir at round 2; protocol paths they covered are unchanged, and
+  `final.js`/`new.js` cover pairing, dropping, reload and keyboard/menu paths.
+- GitHub Pages was not deployed/tested live (no network push); static redirect + relative paths are
+  in place.

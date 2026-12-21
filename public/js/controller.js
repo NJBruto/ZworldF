@@ -1,7 +1,10 @@
 /* ZWORLDF — DualSense-style phone controller
- * Left stick / D-pad = move, right stick = aim (push far to fire), R2 = fire,
- * L2 / ○ = dash, □ = reload, L1 / R1 / △ = cycle weapon, ✕ = start,
- * Options = pause, Create = haptics, PS = fullscreen.
+ * Left stick / D-pad = move (and navigate menus), right stick = aim (push far to fire),
+ * R2 = fire, L2 / ○ = dash, □ = reload, L1 / R1 / △ = cycle weapon, ✕ = start / confirm,
+ * Options = pause / back, Create = haptics, PS = fullscreen.
+ * Survival on the classic layout: hold the right stick press (R3) = interact (doors,
+ * containers, takedowns), click the left stick (L3) = crouch toggle,
+ * tap the touchpad = map (place / remove waypoints).
  * Input is streamed at display refresh rate over WebSocket.
  */
 (() => {
@@ -46,6 +49,8 @@
     btnCreate: $('btnCreate'),
     btnPs: $('btnPs'),
     btnOptions: $('btnOptions'),
+
+    touchpad: $('touchpad'),
   };
 
   if (ROOM) {
@@ -78,6 +83,9 @@
     start: false,
     weapon: 0, // -1 previous, +1 next
     pause: false,
+    interact: false, // held (F / R3): enter doors, search containers, takedown
+    crouch: false, // edge: toggle crouch
+    map: false, // edge: open/close the map
   };
 
   const dpad = { up: false, down: false, left: false, right: false };
@@ -353,6 +361,21 @@
     toggleFullscreen();
   });
 
+  // tapping the touchpad mirror opens the map (classic DualSense touchpad click)
+  if (el.touchpad) {
+    el.touchpad.addEventListener(
+      'pointerdown',
+      (e) => {
+        input.map = true;
+        el.touchpad.classList.add('tap');
+        setTimeout(() => el.touchpad.classList.remove('tap'), 180);
+        tap(9);
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+  }
+
   async function toggleFullscreen() {
     try {
       if (!document.fullscreenElement) {
@@ -371,6 +394,7 @@
   function makeStick(root, opts) {
     const knob = root.querySelector('.knob');
     const st = { id: null, cx: 0, cy: 0, travel: 1, onMove: opts.onMove };
+    let press = null; // pending L3 / R3 click: press the cap and hold still
 
     const apply = (px, py) => {
       let dx = px - st.cx;
@@ -386,6 +410,15 @@
       const mag = Math.min(1, Math.hypot(nx, ny));
       knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
       st.onMove(nx, ny, mag);
+    };
+
+    const endPress = () => {
+      if (!press) return;
+      clearTimeout(press.timer);
+      const fired = press.fired;
+      press = null;
+      root.classList.remove('clicked');
+      if (fired && opts.onStillRelease) opts.onStillRelease();
     };
 
     const release = () => {
@@ -410,7 +443,22 @@
         } catch {
           /* ignore */
         }
-        apply(e.clientX, e.clientY);
+        if (opts.onStillHold) {
+          // press without dragging = clicking the stick (L3 / R3)
+          const p = { x0: e.clientX, y0: e.clientY, timer: 0, fired: false, moved: false };
+          p.timer = setTimeout(() => {
+            if (press !== p || p.moved || st.id === null) return;
+            p.fired = true;
+            root.classList.add('clicked');
+            // a click is not a deflection: recentre the cap and clear the axis
+            knob.style.transform = 'translate(-50%, -50%)';
+            st.onMove(0, 0, 0);
+            opts.onStillHold();
+          }, 150);
+          press = p;
+        } else {
+          apply(e.clientX, e.clientY);
+        }
         e.preventDefault();
       },
       { passive: false }
@@ -420,6 +468,17 @@
       'pointermove',
       (e) => {
         if (e.pointerId !== st.id) return;
+        if (press) {
+          const moved = Math.hypot(e.clientX - press.x0, e.clientY - press.y0);
+          if (!press.fired && moved > 12) {
+            // dragged before the click threshold: cancel the stick click, it is a normal drag
+            press.moved = true;
+            clearTimeout(press.timer);
+          } else if (press.fired && moved > 12) {
+            // held for R3 (interact) then dragged to aim: stop holding interact, steer the stick
+            endPress();
+          }
+        }
         apply(e.clientX, e.clientY);
         e.preventDefault();
       },
@@ -428,13 +487,17 @@
 
     const end = (e) => {
       if (e.pointerId !== st.id) return;
+      endPress();
       release();
       e.preventDefault();
     };
     root.addEventListener('pointerup', end, { passive: false });
     root.addEventListener('pointercancel', end, { passive: false });
     root.addEventListener('lostpointercapture', () => {
-      if (st.id !== null) release();
+      if (st.id !== null) {
+        endPress();
+        release();
+      }
     });
   }
 
@@ -453,6 +516,12 @@
       stickX = x * scaled;
       stickY = y * scaled;
     },
+    // L3 click (left stick pressed without dragging) = crouch toggle
+    onStillHold: () => {
+      input.crouch = true;
+      el.stickL.classList.toggle('lit');
+      tap(9);
+    },
   });
 
   makeStick(el.stickR, {
@@ -468,6 +537,14 @@
       // hysteresis so the trigger does not chatter at the threshold
       if (!stickFire && m > 0.52) stickFire = true;
       else if (stickFire && m < 0.38) stickFire = false;
+    },
+    // R3 hold (right stick pressed without dragging) = interact (F): doors, containers, takedowns
+    onStillHold: () => {
+      input.interact = true;
+      tap(6);
+    },
+    onStillRelease: () => {
+      input.interact = false;
     },
   });
 
@@ -495,6 +572,9 @@
       input.start = false;
       input.pause = false;
       input.weapon = 0;
+      input.interact = false;
+      input.crouch = false;
+      input.map = false;
       return;
     }
 
@@ -525,6 +605,9 @@
       s: input.start ? 1 : 0,
       w: input.weapon,
       p: input.pause ? 1 : 0,
+      i: input.interact ? 1 : 0,
+      c: input.crouch ? 1 : 0,
+      m: input.map ? 1 : 0,
     });
 
     input.reload = false;
@@ -532,6 +615,8 @@
     input.start = false;
     input.weapon = 0;
     input.pause = false;
+    input.crouch = false;
+    input.map = false;
   }
   requestAnimationFrame(loop);
 
@@ -664,8 +749,9 @@
       input.ay = 0;
       stickFire = false;
       r2Fire = false;
+      input.interact = false;
       dpad.up = dpad.down = dpad.left = dpad.right = false;
-      document.querySelectorAll('.pressed').forEach((n) => n.classList.remove('pressed'));
+      document.querySelectorAll('.pressed, .clicked, .active, .tap').forEach((n) => n.classList.remove('pressed', 'clicked', 'active', 'tap'));
     }
   });
 

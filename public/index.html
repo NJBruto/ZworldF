@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <title>ZWORLDF — Zombie Survival</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090c09'/%3E%3Ccircle cx='16' cy='14' r='7' fill='%2384ff6a'/%3E%3Ccircle cx='13' cy='13' r='1.7' fill='%23090c09'/%3E%3Ccircle cx='19' cy='13' r='1.7' fill='%23090c09'/%3E%3Crect x='11' y='22' width='10' height='3' fill='%2384ff6a'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="/css/style.css" />
+<link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -71,6 +71,7 @@
     <nav class="home-extra" aria-label="Map">
       <button id="home-map" class="ghost-btn" type="button">OPEN MAP</button>
     </nav>
+    <div class="nav-hint">D-PAD / ARROWS — SELECT · ✕ / ENTER — CONFIRM</div>
     <div class="home-foot">PHONE CONTROLLER · SCAN · VERIFY · PLAY</div>
   </div>
 
@@ -99,6 +100,7 @@
           <button id="pair-back" class="ghost-btn" type="button">BACK</button>
           <button id="pair-continue" class="big-btn" type="button" disabled>CONTINUE</button>
         </div>
+        <div class="nav-hint">D-PAD / ARROWS — SELECT · ✕ / ENTER — CONFIRM · OPTIONS — BACK</div>
       </div>
     </div>
   </div>
@@ -130,6 +132,7 @@
         <button id="set-reset" class="ghost-btn" type="button">RESET BEST</button>
         <button id="set-back" class="big-btn" type="button">BACK</button>
       </div>
+      <div class="nav-hint left">UP / DOWN — SELECT · LEFT / RIGHT — CHANGE · ✕ — TOGGLE · OPTIONS — BACK</div>
     </div>
   </div>
 
@@ -139,7 +142,8 @@
     <div class="tagline">ZOMBIE SURVIVAL</div>
     <p class="start-msg" id="start-msg">Device verified — press ✕ on the controller to begin</p>
     <button id="start-btn" class="big-btn" type="button">START</button>
-    <div class="keys">PAD&nbsp;&nbsp;L-stick / D-pad move · R-stick aim &amp; fire · R2 fire · L2 or ○ dash · □ reload · L1 / R1 or △ swap weapon · ✕ start · ≡ pause · F / R3 interact (hold) · C / L3 crouch · M / touchpad map · Q toggle QR<br>KEYS&nbsp;&nbsp;WASD move · mouse aim &amp; fire · R reload · SPACE dash · TAB / 1-4 weapon · F interact (hold) · C crouch · M map · P pause · ENTER start</div>
+    <div class="nav-hint">✕ / ENTER — START · OPTIONS — BACK</div>
+    <div class="keys">PAD&nbsp;&nbsp;L-stick / D-pad move · R-stick aim &amp; fire · R2 fire · L2 or ○ dash · □ reload · L1 / R1 or △ swap weapon · ✕ start · ≡ pause · press R-stick (R3) interact (hold) · press L-stick (L3) crouch · touchpad tap map · Q toggle QR<br>KEYS&nbsp;&nbsp;WASD move · mouse aim &amp; fire · R reload · SPACE dash · TAB / 1-4 weapon · F interact (hold) · C crouch · M map · P pause · ENTER start</div>
   </div>
 
   <!-- ============================================================ DEAD -->
@@ -150,6 +154,7 @@
       <button id="dead-home" class="ghost-btn" type="button">MENU</button>
       <button id="restart-btn" class="big-btn" type="button">TRY AGAIN</button>
     </div>
+    <div class="nav-hint">D-PAD / ARROWS — SELECT · ✕ / ENTER — CONFIRM</div>
   </div>
 
   <!-- ============================================================ PAUSED -->
@@ -160,6 +165,7 @@
       <button id="pause-map" class="ghost-btn" type="button">MAP</button>
       <button id="pause-home" class="ghost-btn" type="button">QUIT TO MENU</button>
     </div>
+    <div class="nav-hint">D-PAD / ARROWS — SELECT OPTION · ✕ / ENTER — CONFIRM · ✕ WITH NOTHING SELECTED — RESUME · OPTIONS — RESUME</div>
   </div>
 
   <!-- ============================================================ DISCONNECTED / RECONNECT -->
@@ -185,6 +191,7 @@
         <div class="pair-actions">
           <button id="disc-home" class="ghost-btn" type="button">QUIT TO MENU</button>
         </div>
+        <div class="nav-hint">D-PAD / ARROWS — SELECT · ✕ / ENTER — CONFIRM</div>
       </div>
     </div>
   </div>
@@ -204,7 +211,7 @@
         <span><i class="lg-house"></i>BUILDING</span>
       </div>
     </div>
-    <div class="map-hint" id="map-hint">STICK / WASD — MOVE CROSSHAIR · ✕ / F / ENTER / CLICK — SET WAYPOINT · □ / R — REMOVE · ○ / ESC — CLOSE</div>
+    <div class="map-hint" id="map-hint">STICK / WASD — MOVE CROSSHAIR · ✕ / F / ENTER / CLICK — SET WAYPOINT · □ / R — REMOVE · OPTIONS / ESC — CLOSE</div>
     <div class="map-actions">
       <button id="map-remove" class="ghost-btn" type="button">REMOVE WAYPOINT</button>
       <button id="map-close" class="big-btn" type="button">CLOSE</button>
@@ -214,6 +221,6 @@
   <div id="fade" aria-hidden="true"></div>
 
   <script src="/__lr.js"></script>
-  <script src="/js/game.js"></script>
+  <script src="js/game.js"></script>
 </body>
 </html>

@@ -125,7 +125,7 @@ function controllerUrl(roomId) {
 
 app.get(['/', '/game'], (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(PUBLIC, 'game.html'));
+  res.sendFile(path.join(PUBLIC, 'index.html'));
 });
 
 app.get('/c/:room', (req, res) => {

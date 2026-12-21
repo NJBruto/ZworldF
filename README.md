@@ -14,8 +14,8 @@ npm start          # or: npm run dev   (auto-restarts on server.js edits)
 
 Open the printed URL on the gaming screen, e.g. `http://localhost:3000/`.
 
-1. You land on the **home screen**: `PLAY SINGLE PLAYER`, `MULTIPLAYER` (coming soon) and `SETTINGS`.
-   Opening or reloading the page always brings you back here.
+1. You land on the **home screen**: `PLAY SINGLE PLAYER`, `MULTIPLAYER` (coming soon), `SETTINGS`
+   and `OPEN MAP`. Opening or reloading the page always brings you back here.
 2. Press **PLAY SINGLE PLAYER**. The pairing screen shows a QR code, the room code and a
    **4-character verification code** (letters + digits, e.g. `C5B8`).
 3. Scan the QR with your phone (same Wi-Fi). Hold the phone **sideways** and tap the screen to connect —
@@ -32,10 +32,19 @@ back to phone pairing.
 
 The server auto-picks the next free port if 3000 is taken. Edits under `public/` hot-reload open pages.
 
+### GitHub Pages
+
+The repo root has an `index.html` that redirects to `public/index.html` (the game page), plus
+`.nojekyll`, so a Pages site served from the branch root lands on the game's home screen. Static
+hosting has no WebSocket relay: pairing/QR needs the Node server above, but the home screen, settings,
+map viewer and **PLAY WITH KEYBOARD** run entirely in the browser.
+
 ## Home screen & settings
 
 - **Play Single Player** → pairing (QR + 4-char code) → verified device → ready screen → run.
 - **Multiplayer** is shown as `COMING SOON` and disabled.
+- **Open Map** on the home screen previews the next run's map (before you play, only the spawn
+  clearing is revealed) and lets you place or remove a waypoint from the menu.
 - **Settings**: master volume, screen shake on/off, FPS counter on/off, best score with reset.
   Settings and best score are saved in the browser (`localStorage`).
 - **Pause** (Options ≡ / P / Esc) only works while a run is in progress. On the home, pairing and
@@ -63,28 +72,60 @@ The pad unlocks only once the server accepts the code (and asks again after a re
 | **L2** / ○ | Dash (brief invulnerability) |
 | □ | Reload |
 | **L1** / **R1**, △ | Previous / next weapon you own |
-| ✕ | Start · restart · resume |
-| Options ≡ | Pause / resume |
+| ✕ | Confirm in menus · start · restart · resume |
+| Options ≡ | Pause / resume · back out of a menu |
 | Create ⧉ | Toggle haptics (remembered on the phone) |
 | PS | Fullscreen toggle |
-| Touchpad | Live mirror of HP, ammo, wave, score |
+| Touchpad | Live mirror of HP, ammo, wave, score — tap it to open/close the map |
+| **R3** (press the right stick without dragging) | Interact — hold to enter/leave a building, search a container, silent takedown |
+| **L3** (press the left stick without dragging) | Toggle crouch (quiet walking); the L3 badge lights while crouched |
+| Touchpad tap | Open / close the map |
+
+While the map is open the phone drives the crosshair: left stick moves the `+`, **✕** places the
+waypoint, **□** removes it, **Options** closes the map (and resumes if you opened it mid-run).
+
+### Menu navigation (controller, gamepad or keyboard)
+
+On the home, pairing, settings, ready, pause, death and reconnect screens the **D-pad / left stick /
+arrow keys / WASD** move a glowing highlight between options, and **✕ / Enter** (Space also works) activates the
+highlighted option (or the screen's default — PLAY, CONTINUE, START, RESUME, TRY AGAIN — when
+nothing is highlighted). **Options / Esc** goes back (or resumes from pause with nothing selected).
+In Settings, left/right adjusts the volume slider and toggles switches; up/down moves between rows.
 
 The top strip shows link state, room code, round-trip latency and haptics state.
 
 ### Keyboard & mouse (on the game screen)
 
 Enter keyboard mode with **PLAY WITH KEYBOARD** under the QR on the pairing screen, then press
-Enter or click START. WASD move · mouse aim · click fire · R reload · Space dash · Tab / 1–4 weapon ·
-P or Esc pause · Enter start · Q show/hide QR. In keyboard mode the game never asks for a pairing code
-and the controller-disconnect pause does not apply.
+Enter or click START. WASD / arrow keys move (and navigate menus) · mouse aim · click fire ·
+R reload · Space dash · Tab / 1–4 weapon · **F** (or E) hold interact · **C** crouch · **M** map ·
+P or Esc pause / back · Enter confirm / start · Q show/hide QR.
+In keyboard mode the game never asks for a pairing code and the controller-disconnect pause does not
+apply.
+
+With the map open: WASD / arrow keys (or the left stick / D-pad) move the `+`, **Enter / F / click**
+places the waypoint, **R** (or `REMOVE WAYPOINT`) removes it, **Esc / M** closes the map.
 
 ### Physical gamepad (standard mapping)
 
-Left stick or D-pad move · right stick aim · R2 fire · □ reload · ○ / L2 dash · L1 / R1 weapon · ✕ start · Options pause.
+Left stick or D-pad move · right stick aim · R2 fire · □ reload · ○ / L2 dash · L1 / R1 weapon ·
+✕ confirm / start · Options pause / back · R3 interact (hold) · L3 crouch · touchpad click map.
+Menus: D-pad / left stick + ✕, Options back. In the map: left stick / D-pad crosshair, ✕ place,
+□ remove, Options close.
 
 ## Gameplay
 
+- Random city map (3600×3600): each run generates 8 buildings — houses, garages and stores — on a 3×3
+  street grid around the spawn clearing, each with its own door, interior layout, furniture, loot
+  containers and a few quiet zombies. Street props (crates, barrels, rocks) are scattered between them.
 - Endless waves: walkers, fast runners, and heavy brutes from wave 3. Zombies get tougher each wave.
+  Waves wait while you are inside a building.
+- **Outside zombies stay calm by default**: they idle, look around and drift between random points
+  at random intervals instead of walking at you. They wake up only when they see you in their view
+  cone (walkers ~300 px, runners ~380 px, brutes ~280 px; crouching shrinks that by ~40% and needs
+  line of sight), when you bump into them, when they hear gunfire, or when bullets hit nearby. Alerted
+  zombies chase to the last place they saw/heard you and lose interest if you stay out of sight;
+  when something is in the way they path around buildings and props on the street grid.
 - Kill zombies for score; they drop **ammo**, **medkits (+35 HP)** and **weapon crates** (SMG, shotgun, rifle).
 - You start with an infinite-reserve pistol; other weapons only work once you've picked one up.
 - Clearing a wave heals 18 HP and drops ammo; every second wave clear drops a weapon.
@@ -92,15 +133,44 @@ Left stick or D-pad move · right stick aim · R2 fire · □ reload · ○ / L2
   at the muzzle, dips while reloading, and its magazine bar (and body) turns red when the mag is empty.
 - You die at 0 HP — the death screen shows waves survived, kills and score.
 
+### Buildings, stealth and looting
+
+- **Doors**: stand at a door until the prompt appears, then hold **F** / **R3** (gamepad or stick click)
+  (0.85 s) — the screen fades to black and you step inside, zoomed in on the interior. Hold the same
+  key at the exit (`LEAVE <NAME>`) to step back out. The interact key must be released between
+  actions, so holding it through the fade never chains an instant exit.
+- **Minimap** (top-left): unexplored cells stay dark; walking reveals the area around you, and
+  getting close to a building reveals its footprint, door and name (+15 score). Inside a building it
+  switches to the floor plan: walls, unsearched containers in amber, exit in cyan.
+- **Stealth**: inside buildings zombies are quiet wanderers. Standing footsteps alert them within
+  ~280 px; **crouch-walking is silent**. They also notice you in their forward sight cone (~250 px)
+  or if you bump into them. Gunfire wakes everything in the house.
+- **Silent takedown**: crouch (badge `CROUCHED · QUIET`) and get behind an unaware zombie — the prompt
+  turns into `SILENT TAKEDOWN`; hold interact briefly to kill it silently (+30 score, no noise).
+- **Clear a house**: kill all its zombies to mark it `CLEARED` (+75 score) and drop a medkit.
+- **Search containers**: fridges, drawers, shelves, cabinets and workbenches (hold interact ~0.45 s).
+  Houses/stores give food (+15 HP, or +20 score if full), ammo if you own a gun, and rarely a weapon;
+  garages are the place for ammo, guns and extra magazines. Every search gives +5 score.
+- **Map overlay** (`M`, phone touchpad tap, gamepad touchpad, or the `OPEN MAP` buttons on
+  the home and pause screens): shows explored cells, discovered buildings with door dots, your
+  position and an `+` crosshair. Move the crosshair and confirm to drop a **waypoint**.
+  A waypoint in an explored area is a yellow diamond on the map/minimap and a pulsing marker with an
+  off-screen edge arrow and distance in metres; a waypoint set on an **unexplored** spot is only a grey
+  `+` mark labelled `MARK`. The waypoint clears when you get within ~110 px of it (+25 score) or when
+  you press **R** / `REMOVE WAYPOINT` in the map. Opening the map mid-run pauses the game and closing
+  it resumes; opening it from home/pause returns you to that screen.
+
 ## Project layout
 
 ```
 server.js              Express + ws relay, rooms, QR codes, hot reload
-public/game.html       game screen markup (canvas, HUD, QR panel, overlays)
+index.html             repo-root entry (redirects to public/index.html) for GitHub Pages
+.nojekyll              tells GitHub Pages to serve the files as-is
+public/index.html      game screen markup (canvas, HUD, minimap, QR panel, map overlay, menus)
 public/controller.html phone pad markup
 public/css/style.css   game screen styles
 public/css/controller.css  phone pad styles (scales from one CSS unit --u)
-public/js/game.js      the whole game + input merge + net client
+public/js/game.js      the whole game + map/interiors/stealth + input merge + net client
 public/js/controller.js phone input capture, send loop, haptics, ping
 continue.md            working notes: protocol, design constants, status
 ```
