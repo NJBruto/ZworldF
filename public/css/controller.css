@@ -1037,3 +1037,41 @@ button {
 
 .verify-msg.bad { color: var(--red); }
 .verify-msg.ok { color: var(--green); }
+
+/* ---------------------------------------------------------------- touchpad: combo + low HP */
+
+#tp-combo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  padding: calc(var(--u) * 0.28) calc(var(--u) * 0.8);
+  border: 1px solid rgba(255, 208, 98, 0.5);
+  border-radius: calc(var(--u) * 0.5);
+  background: rgba(44, 30, 6, 0.86);
+  box-shadow: 0 0 calc(var(--u) * 1.4) rgba(255, 190, 80, 0.45);
+  color: #ffd45a;
+  font-size: calc(var(--u) * 1.05);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.82);
+  transition: opacity 140ms ease, transform 180ms cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+#tp-combo.show {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+#touchpad.lowhp {
+  border-color: rgba(255, 96, 74, 0.8);
+  animation: tpLow 0.92s ease-in-out infinite;
+}
+
+@keyframes tpLow {
+  0%, 100% { box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.2) rgba(0, 0, 0, 0.6), 0 0 calc(var(--u) * 1.6) rgba(255, 76, 56, 0.22), inset 0 0 0 1px rgba(255, 120, 100, 0.08); }
+  50% { box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.2) rgba(0, 0, 0, 0.6), 0 0 calc(var(--u) * 3.2) rgba(255, 76, 56, 0.6), inset 0 0 calc(var(--u) * 1.8) rgba(255, 70, 50, 0.2); }
+}

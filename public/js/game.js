@@ -34,6 +34,9 @@
     weaponText: $('weapon-text'),
     scoreText: $('score-text'),
     killsText: $('kills-text'),
+    combo: $('combo'),
+    comboMult: $('combo-mult'),
+    comboBar: $('combo-bar'),
     reloadHint: $('reload-hint'),
     waveBanner: $('wave-banner'),
     linkBadge: $('link-badge'),
@@ -53,6 +56,7 @@
     paused: $('paused'),
     pauseHome: $('pause-home'),
     pauseMsg: $('pause-msg'),
+    pauseStats: $('pause-stats'),
     disc: $('disc'),
     discQrImg: $('disc-qr-img'),
     discRoom: $('disc-room'),
@@ -74,6 +78,9 @@
     mapRemove: $('map-remove'),
     mapClose: $('map-close'),
     homeMap: $('home-map'),
+    homeHelp: $('home-help'),
+    help: $('help'),
+    helpBack: $('help-back'),
     pauseMap: $('pause-map'),
 
     home: $('home'),
@@ -98,6 +105,8 @@
     setShakeVal: $('set-shake-val'),
     setFps: $('set-fps'),
     setFpsVal: $('set-fps-val'),
+    setMusic: $('set-music'),
+    setMusicVal: $('set-music-val'),
     setBest: $('set-best'),
     setReset: $('set-reset'),
     setBack: $('set-back'),
@@ -108,6 +117,7 @@
   let H = 1;
   let DPR = 1;
   let vignetteCanvas = null;
+  let redVignetteCanvas = null;
   let gridPattern = null;
 
   function resize() {
@@ -133,6 +143,18 @@
     grad.addColorStop(1, 'rgba(0,0,0,0.7)');
     vg.fillStyle = grad;
     vg.fillRect(0, 0, cw, ch);
+
+    // red edge vignette reused for the low-health warning pulse
+    redVignetteCanvas = document.createElement('canvas');
+    redVignetteCanvas.width = cw;
+    redVignetteCanvas.height = ch;
+    const rg = redVignetteCanvas.getContext('2d');
+    const rgrad = rg.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.26, cw / 2, ch / 2, Math.max(cw, ch) * 0.72);
+    rgrad.addColorStop(0, 'rgba(190, 20, 14, 0)');
+    rgrad.addColorStop(0.62, 'rgba(190, 20, 14, 0.22)');
+    rgrad.addColorStop(1, 'rgba(170, 12, 10, 0.92)');
+    rg.fillStyle = rgrad;
+    rg.fillRect(0, 0, cw, ch);
 
     if (!gridPattern) {
       const tile = document.createElement('canvas');
@@ -162,6 +184,84 @@
   const MAP_CELL = 120;
   const MAP_COLS = Math.ceil(WORLD_W / MAP_CELL);
   const MAP_ROWS = Math.ceil(WORLD_H / MAP_CELL);
+
+  // combat feel / score chain
+  const COMBO_WINDOW = 3.4; // seconds between kills before the chain drops
+  const COMBO_MAX = 8; // ×8 score cap
+
+  // street grid: two avenues + two cross streets divide the 3×3 blocks
+  const ROAD_CENTERS = [1200, 2400];
+  const ROAD_HALF = 76;
+  const SIDEWALK = 18;
+  const PLAZA_X = WORLD_W / 2;
+  const PLAZA_Y = WORLD_H / 2;
+  const PLAZA_R = 282;
+  const WALK_HALF = 24;
+  // road stretches between intersections (used for lane paint + dashes)
+  const ROAD_SPANS = [
+    [0, ROAD_CENTERS[0] - ROAD_HALF - 58],
+    [ROAD_CENTERS[0] + ROAD_HALF + 58, ROAD_CENTERS[1] - ROAD_HALF - 58],
+    [ROAD_CENTERS[1] + ROAD_HALF + 58, WORLD_W],
+  ];
+
+  function onRoad(x, y, pad = 0) {
+    for (const r of ROAD_CENTERS) {
+      if (Math.abs(x - r) < ROAD_HALF + SIDEWALK + pad) return true;
+      if (Math.abs(y - r) < ROAD_HALF + SIDEWALK + pad) return true;
+    }
+    return false;
+  }
+
+  function onPlazaPath(x, y, pad = 0) {
+    const dx = Math.abs(x - PLAZA_X);
+    const dy = Math.abs(y - PLAZA_Y);
+    if (dx < WALK_HALF + pad && dy > PLAZA_R - 30 && dy < 620 + pad) return true;
+    if (dy < WALK_HALF + pad && dx > PLAZA_R - 30 && dx < 620 + pad) return true;
+    return false;
+  }
+
+  // street lamp positions (decorative light pools + poles): four corners at each
+  // intersection, one mid-avenue lamp per road, and four lamps around the plaza
+  const LAMPS = [];
+  for (const x of ROAD_CENTERS) {
+    for (const y of ROAD_CENTERS) {
+      const off = ROAD_HALF + SIDEWALK + 8;
+      LAMPS.push({ x: x - off, y: y - off }, { x: x + off, y: y - off }, { x: x - off, y: y + off }, { x: x + off, y: y + off });
+    }
+  }
+  for (const r of ROAD_CENTERS) {
+    LAMPS.push({ x: WORLD_W / 2, y: r - ROAD_HALF - SIDEWALK - 8 }, { x: r - ROAD_HALF - SIDEWALK - 8, y: WORLD_H / 2 });
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + i * (Math.PI / 2);
+    LAMPS.push({ x: PLAZA_X + Math.cos(a) * (PLAZA_R + 42), y: PLAZA_Y + Math.sin(a) * (PLAZA_R + 42) });
+  }
+
+  // deterministic road patches / manholes / cracks (computed once, drawn in view)
+  const ROAD_BITS = (() => {
+    const bits = { manholes: [], patches: [], cracks: [] };
+    const offs = [-38, 34, 60, -22, 8, 46];
+    let k = 0;
+    for (const r of ROAD_CENTERS) {
+      for (const along of [360, 760, 1640, 2100, 2940, 3300]) {
+        bits.manholes.push({ x: along, y: r + (k % 2 ? 24 : -26), r: 13 + (k % 3) });
+        bits.patches.push({ x: along + 90, y: r + (k % 3 ? -44 : 42), w: 62 + (k % 4) * 16, h: 22 + (k % 2) * 12 });
+        bits.manholes.push({ x: r + (k % 2 ? -20 : 26), y: along + 60, r: 13 + ((k + 1) % 3) });
+        bits.patches.push({ x: r - 42 * (k % 3 ? 1 : -1), y: along + 180, w: 22 + (k % 3) * 10, h: 58 + (k % 4) * 14 });
+        k++;
+      }
+    }
+    for (let i = 0; i < 14; i++) {
+      const seed = Math.abs(Math.sin(i * 91.7 + 3.1));
+      bits.cracks.push({
+        x: 500 + ((i * 733) % (WORLD_W - 1000)),
+        y: ROAD_CENTERS[i % 2] + (seed - 0.5) * 120,
+        len: 46 + seed * 70,
+        a: seed * TAU,
+      });
+    }
+    return bits;
+  })();
 
   const PLAYER = {
     radius: 15,
@@ -221,6 +321,11 @@
     zoomTarget: ZOOM_OUT,
     shake: 0,
     hurt: 0,
+    hurtDir: 0,
+    hitStop: 0,
+    combo: 0,
+    comboT: 0,
+    beatT: 0,
     cam: { x: WORLD_W / 2, y: WORLD_H / 2 },
     banner: 0,
     deadAt: 0,
@@ -232,19 +337,24 @@
     vol: 70,
     shake: true,
     fps: false,
+    music: true,
     load() {
       try {
         const raw = JSON.parse(localStorage.getItem('zworldf.settings') || '{}');
         if (typeof raw.vol === 'number') this.vol = clamp(raw.vol, 0, 100);
         if (typeof raw.shake === 'boolean') this.shake = raw.shake;
         if (typeof raw.fps === 'boolean') this.fps = raw.fps;
+        if (typeof raw.music === 'boolean') this.music = raw.music;
       } catch {
         /* private mode / bad json */
       }
     },
     save() {
       try {
-        localStorage.setItem('zworldf.settings', JSON.stringify({ vol: this.vol, shake: this.shake, fps: this.fps }));
+        localStorage.setItem(
+          'zworldf.settings',
+          JSON.stringify({ vol: this.vol, shake: this.shake, fps: this.fps, music: this.music })
+        );
       } catch {
         /* ignore */
       }
@@ -305,6 +415,7 @@
     },
     resume() {
       this.init();
+      this.musicInit();
       if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
     },
     setVolume(v) {
@@ -357,11 +468,21 @@
       }
     },
     hit() {
-      this.burst(0.07, 700, 1.4, 0.3);
+      // slight random pitch so rapid fire does not sound like a loop
+      this.burst(0.06 + Math.random() * 0.025, 620 + Math.random() * 220, 1.4, 0.3);
     },
-    gib() {
-      this.burst(0.24, 420, 0.9, 0.42);
-      this.tone(70, 0.22, 0.2, 'triangle', 0.5);
+    gib(type = 'walker', mult = 1) {
+      const p = 1 + Math.min(0.55, Math.max(0, mult - 1) * 0.075);
+      this.burst(0.24, 420 * p, 0.9, 0.42);
+      this.tone(type === 'brute' ? 48 : 70, 0.22, 0.2, 'triangle', 0.5);
+    },
+    combo(mult) {
+      this.tone(430 + mult * 62, 0.07, 0.085, 'triangle', 1.32);
+    },
+    heartbeat() {
+      if (!this.ctx) return;
+      this.tone(56, 0.1, 0.2, 'sine', 0.8);
+      setTimeout(() => this.tone(48, 0.13, 0.13, 'sine', 0.75), 150);
     },
     hurt() {
       this.tone(160, 0.22, 0.3, 'sawtooth', 0.55);
@@ -377,6 +498,188 @@
     },
     empty() {
       this.tone(140, 0.04, 0.1, 'square', 0.8);
+    },
+
+    // ---- procedural adaptive score -------------------------------------------------
+    // A dark 4-bar synth loop (pads, bass pulse, drums, arp) scheduled ahead on the
+    // audio clock. Its gain and layers follow the threat level; menus/pause fade out.
+    mStarted: false,
+    mBus: null,
+    mDry: null,
+    mWetIn: null,
+    mMood: 0,
+    mTarget: 0,
+    mStep: 0,
+    mNext: 0,
+    mLastT: 0,
+    musicInit() {
+      if (this.mStarted || !this.ctx) return;
+      const c = this.ctx;
+      this.mStarted = true;
+      const bus = c.createGain();
+      bus.gain.value = 0;
+      bus.connect(this.master);
+      const dry = c.createGain();
+      dry.gain.value = 1;
+      dry.connect(bus);
+      const wetIn = c.createGain();
+      wetIn.gain.value = 0.55;
+      const delay = c.createDelay(1.2);
+      delay.delayTime.value = 0.39;
+      const fb = c.createGain();
+      fb.gain.value = 0.32;
+      const wet = c.createGain();
+      wet.gain.value = 0.72;
+      wetIn.connect(delay);
+      delay.connect(fb);
+      fb.connect(delay);
+      delay.connect(wet);
+      wet.connect(bus);
+      this.mBus = bus;
+      this.mDry = dry;
+      this.mWetIn = wetIn;
+      this.mNext = 0;
+      // 60 ms tick is plenty for a 170 ms look-ahead window and stays cheap in the background
+      setInterval(() => this.musicTick(), 60);
+    },
+    setMood(x) {
+      this.mTarget = clamp(x, 0, 1);
+    },
+    mOsc(type, freq, t, dur, gain, opts = {}) {
+      const c = this.ctx;
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, t);
+      if (opts.to) o.frequency.exponentialRampToValueAtTime(Math.max(20, opts.to), t + dur);
+      if (opts.detune) o.detune.value = opts.detune;
+      const atk = opts.attack ?? 0.006;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + atk);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      let node = o;
+      if (opts.lp) {
+        const f = c.createBiquadFilter();
+        f.type = 'lowpass';
+        f.frequency.setValueAtTime(opts.lp, t);
+        if (opts.lpTo) f.frequency.exponentialRampToValueAtTime(Math.max(60, opts.lpTo), t + dur);
+        f.Q.value = opts.q ?? 0.6;
+        node.connect(f);
+        node = f;
+      }
+      node.connect(g);
+      g.connect(this.mDry);
+      if (opts.send) {
+        const sg = c.createGain();
+        sg.gain.value = opts.send;
+        g.connect(sg);
+        sg.connect(this.mWetIn);
+      }
+      o.start(t);
+      o.stop(t + dur + 0.06);
+    },
+    mNoise(t, dur, gain, opts = {}) {
+      const c = this.ctx;
+      const src = c.createBufferSource();
+      src.buffer = this.noise;
+      const f = c.createBiquadFilter();
+      f.type = opts.type || 'highpass';
+      f.frequency.setValueAtTime(opts.freq || 6000, t);
+      f.Q.value = opts.q ?? 0.8;
+      const g = c.createGain();
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f);
+      f.connect(g);
+      g.connect(this.mDry);
+      if (opts.send) {
+        const sg = c.createGain();
+        sg.gain.value = opts.send;
+        g.connect(sg);
+        sg.connect(this.mWetIn);
+      }
+      src.start(t, rand(0, 0.24));
+      src.stop(t + dur + 0.03);
+    },
+    musicStep(step, t, sd) {
+      const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+      const BAR_ROOTS = [38, 34, 31, 33]; // D2, Bb1, G1, A1
+      const BAR_CHORDS = [
+        [50, 53, 57, 62], // Dm
+        [46, 50, 53, 58], // Bb
+        [43, 50, 55, 58], // Gm
+        [45, 52, 57, 60], // Am
+      ];
+      const BASSLINE = { 0: 0, 3: 0, 6: 12, 8: 0, 11: 0, 14: 7 };
+      const mood = this.mMood;
+      const bar = Math.floor(step / 16) % 4;
+      const s = step % 16;
+      const root = BAR_ROOTS[bar];
+      const chord = BAR_CHORDS[bar];
+
+      // pad: detuned saws held for the whole bar
+      if (s === 0) {
+        for (const n of chord) {
+          const f = mtof(n);
+          this.mOsc('sawtooth', f, t, sd * 16.4, 0.032, { detune: -7, lp: 520, attack: 0.34, send: 0.3 });
+          this.mOsc('sawtooth', f, t, sd * 16.4, 0.032, { detune: 7, lp: 520, attack: 0.34, send: 0.3 });
+        }
+      }
+
+      // bass pulse + sub weight
+      if (s in BASSLINE) {
+        const note = root + BASSLINE[s] + 12;
+        this.mOsc('sawtooth', mtof(note), t, sd * 1.75, 0.2, { lp: 260, lpTo: 130, q: 1.4, attack: 0.008 });
+        if (s === 0 || s === 8) {
+          this.mOsc('sine', mtof(root), t, sd * 5.5, 0.16, { attack: 0.03 });
+        }
+      }
+
+      // drums
+      if (mood > 0.2) {
+        if (s === 0 || s === 8 || (mood > 0.62 && s === 10)) {
+          this.mOsc('sine', 132, t, 0.2, 0.42, { to: 42, attack: 0.004 });
+        }
+        if (s === 4 || s === 12) {
+          this.mNoise(t, 0.13, 0.1, { type: 'bandpass', freq: 1800, q: 0.9, send: 0.22 });
+        }
+        if ((s === 2 || s === 6 || s === 10 || s === 14) || (mood > 0.62 && s % 2 === 1)) {
+          this.mNoise(t, 0.035, s % 2 === 1 ? 0.035 : 0.055, { type: 'highpass', freq: 7200, q: 0.7 });
+        }
+      }
+
+      // rising arp only when the street is genuinely hot
+      if (mood > 0.58 && s % 2 === 0) {
+        const n = chord[(s / 2 + bar) % chord.length] + 12;
+        this.mOsc('triangle', mtof(n), t, sd * 1.6, 0.05, { attack: 0.008, send: 0.6 });
+      }
+    },
+    musicTick() {
+      const c = this.ctx;
+      if (!c || !this.mBus) return;
+      const now = c.currentTime;
+      const delta = Math.min(0.25, Math.max(0.005, now - (this.mLastT || now)));
+      this.mLastT = now;
+      this.mMood += (this.mTarget - this.mMood) * Math.min(1, delta * 2.2);
+      const on = settings.music;
+      this.mBus.gain.setTargetAtTime(on ? this.mMood * 0.85 : 0, now, 0.12);
+      if (!on) {
+        this.mNext = 0;
+        return;
+      }
+      if (c.state !== 'running') {
+        this.mNext = 0;
+        return;
+      }
+      const bpm = 92 + this.mMood * 16;
+      const sd = 60 / bpm / 4;
+      if (!this.mNext || this.mNext < now - 0.25) this.mNext = now + 0.06;
+      let guard = 0;
+      while (this.mNext < now + 0.17 && guard++ < 8) {
+        if (this.mMood > 0.01) this.musicStep(this.mStep, this.mNext, sd);
+        this.mNext += sd;
+        this.mStep = (this.mStep + 1) % 64;
+      }
     },
   };
 
@@ -542,6 +845,8 @@
     ui.setShakeVal.textContent = settings.shake ? 'ON' : 'OFF';
     ui.setFps.checked = settings.fps;
     ui.setFpsVal.textContent = settings.fps ? 'ON' : 'OFF';
+    ui.setMusic.checked = settings.music;
+    ui.setMusicVal.textContent = settings.music ? 'ON' : 'OFF';
     ui.setBest.textContent = String(getBest());
     ui.fps.classList.toggle('hidden', !settings.fps);
   }
@@ -608,6 +913,7 @@
           wave: G.wave,
           score: G.score,
           kills: G.kills,
+          combo: comboMult(),
           st: 'paused',
         });
       }
@@ -659,10 +965,11 @@
     clearMenuFocus();
     S.screen = name;
     if (name !== 'pair') S.advanced = false;
-    const browsing = name === 'home' || name === 'pair' || name === 'settings';
+    const browsing = name === 'home' || name === 'pair' || name === 'settings' || name === 'help';
     ui.home.classList.toggle('hidden', name !== 'home');
     ui.pair.classList.toggle('hidden', name !== 'pair');
     ui.settings.classList.toggle('hidden', name !== 'settings');
+    ui.help.classList.toggle('hidden', name !== 'help');
     ui.start.classList.toggle('hidden', name !== 'ready');
     if (browsing) {
       ui.dead.classList.add('hidden');
@@ -1132,7 +1439,35 @@
     }
     G.walls = G.buildings.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, building: true }));
 
-    // street props, never inside or right at a door
+    // abandoned cars parked along the avenues: solid cover, built into collision + nav
+    const CAR_COLORS = ['#6e3a32', '#324f66', '#4a5157', '#7a6a4a', '#3f5a45', '#8b8f86', '#5a3f52'];
+    const CAR_ROOFS = ['rgba(12,16,18,0.78)', 'rgba(22,26,28,0.72)', 'rgba(30,24,20,0.7)'];
+    for (const road of ROAD_CENTERS) {
+      for (const c of [600, 1800, 3000]) {
+        for (const side of [-1, 1]) {
+          const offs = side < 0 ? [-240, -118] : [118, 240];
+          for (const off of offs) {
+            if (Math.random() < 0.32) continue; // leave gaps in the parking lane
+            const along = c + off + rand(-12, 12);
+            const lane = side * rand(32, 36);
+            const horizRoad = Math.random() < 0.5;
+            G.obstacles.push({
+              x: horizRoad ? along : road + lane,
+              y: horizRoad ? road + lane : along,
+              r: 36,
+              type: 'car',
+              rot: (horizRoad ? 0 : Math.PI / 2) + (Math.random() < 0.5 ? Math.PI : 0),
+              color: pick(CAR_COLORS),
+              roof: pick(CAR_ROOFS),
+              rustX: rand(-22, 20),
+              rustY: rand(-11, 11),
+            });
+          }
+        }
+      }
+    }
+
+    // street props, never inside or right at a door, never on the roads, paths or lamps
     const types = ['crate', 'barrel', 'rock', 'crate'];
     for (let i = 0; i < 40; i++) {
       let x;
@@ -1143,7 +1478,16 @@
         x = rand(200, WORLD_W - 200);
         y = rand(200, WORLD_H - 200);
         tries++;
-        ok = Math.hypot(x - cx, y - cy) >= 300;
+        ok = Math.hypot(x - cx, y - cy) >= 320;
+        if (ok && (onRoad(x, y, 46) || onPlazaPath(x, y, 34))) ok = false;
+        if (ok) {
+          for (const l of LAMPS) {
+            if (Math.hypot(x - l.x, y - l.y) < 76) {
+              ok = false;
+              break;
+            }
+          }
+        }
         if (ok) {
           for (const b of G.buildings) {
             if (rectContains(b, x, y, 70) || Math.hypot(x - b.door.x, y - b.door.y) < 130) {
@@ -1259,6 +1603,11 @@
     G.score = 0;
     G.shake = 0;
     G.hurt = 0;
+    G.hurtDir = 0;
+    G.hitStop = 0;
+    G.combo = 0;
+    G.comboT = 0;
+    G.beatT = 0;
     G.player = newPlayer();
     G.cam.x = G.player.x;
     G.cam.y = G.player.y;
@@ -1270,6 +1619,7 @@
     ui.dead.classList.add('hidden');
     ui.paused.classList.add('hidden');
     ui.disc.classList.add('hidden');
+    ui.help.classList.add('hidden');
     ui.hud.classList.add('hidden');
     ui.minimap.classList.add('hidden');
   }
@@ -1286,6 +1636,7 @@
     ui.home.classList.add('hidden');
     ui.pair.classList.add('hidden');
     ui.settings.classList.add('hidden');
+    ui.help.classList.add('hidden');
     ui.start.classList.add('hidden');
     ui.dead.classList.add('hidden');
     ui.paused.classList.add('hidden');
@@ -1312,6 +1663,11 @@
   ui.discHome.addEventListener('click', quitToMenu);
   ui.deadHome.addEventListener('click', quitToMenu);
   ui.homeMap.addEventListener('click', () => openMap());
+  ui.homeHelp.addEventListener('click', () => {
+    Audio2.resume();
+    showScreen('help');
+  });
+  ui.helpBack.addEventListener('click', () => showScreen('home'));
   ui.pauseMap.addEventListener('click', () => openMap());
   ui.mapClose.addEventListener('click', () => closeMap());
   ui.mapRemove.addEventListener('click', () => removeWaypoint());
@@ -1354,6 +1710,13 @@
     ui.setFpsVal.textContent = settings.fps ? 'ON' : 'OFF';
     ui.fps.classList.toggle('hidden', !settings.fps);
     settings.save();
+  });
+  ui.setMusic.addEventListener('change', () => {
+    settings.music = ui.setMusic.checked;
+    ui.setMusicVal.textContent = settings.music ? 'ON' : 'OFF';
+    settings.save();
+    if (settings.music) Audio2.resume();
+    Audio2.tone(settings.music ? 520 : 320, 0.06, 0.08, 'sine', settings.music ? 1.25 : 0.8);
   });
   ui.setReset.addEventListener('click', () => {
     setBest(0);
@@ -1492,6 +1855,24 @@
     return WEAPONS[G.player.weapon];
   }
 
+  function comboMult() {
+    return G.combo >= 2 ? Math.min(COMBO_MAX, G.combo) : 0;
+  }
+
+  // called by every kill (bullets + silent takedowns): grows the chain and multiplies score
+  function awardKill(base) {
+    G.combo += 1;
+    G.comboT = COMBO_WINDOW;
+    const mult = Math.min(COMBO_MAX, G.combo);
+    const awarded = Math.round(base * mult);
+    G.score += awarded;
+    if (mult >= 2) {
+      Audio2.combo(mult);
+      fx('combo', clamp(mult / COMBO_MAX, 0.25, 1));
+    }
+    return { mult, awarded };
+  }
+
   function startReload() {
     const p = G.player;
     const w = currentWeapon();
@@ -1574,6 +1955,13 @@
       ui.paused.classList.remove('hidden');
       ui.disc.classList.add('hidden');
       const p = G.player;
+      if (ui.pauseStats) {
+        ui.pauseStats.innerHTML =
+          `<div><span>WAVE</span><b>${G.wave}</b></div>` +
+          `<div><span>SCORE</span><b>${G.score}</b></div>` +
+          `<div><span>KILLS</span><b>${G.kills}</b></div>` +
+          `<div><span>HP</span><b>${Math.ceil(p.hp)}</b></div>`;
+      }
       netSend({
         t: 'state',
         hp: Math.ceil(p.hp),
@@ -1581,6 +1969,7 @@
         wave: G.wave,
         score: G.score,
         kills: G.kills,
+        combo: comboMult(),
         st: 'paused',
       });
       Audio2.tone(220, 0.12, 0.1, 'sine', 0.7);
@@ -1645,6 +2034,25 @@
       glow: true,
     });
 
+    // ejected shell casing (pure flavour: spun brass that skitters and fades)
+    const ca = p.angle + Math.PI / 2 + rand(-0.45, 0.25);
+    const cs = rand(90, 170);
+    G.particles.push({
+      x: p.x + Math.cos(p.angle) * 8,
+      y: p.y + Math.sin(p.angle) * 8,
+      vx: Math.cos(ca) * cs,
+      vy: Math.sin(ca) * cs,
+      life: 0.72,
+      max: 0.72,
+      r: rand(1.5, 2.0),
+      color: w.sfx === 'shotgun' ? '#cf5340' : '#e8c66b',
+      drag: 4.2,
+      glow: false,
+      shell: true,
+      rot: rand(0, TAU),
+      vr: rand(-17, 17),
+    });
+
     Audio2.shot(w.sfx);
     fx('shot', 0.25 + w.kick / 10);
     makeNoise(p.x, p.y, 560, 'shot'); // gunfire wakes up the whole house
@@ -1658,7 +2066,15 @@
     p.hp -= amount;
     p.invuln = 0.38;
     G.hurt = 1;
+    G.hurtDir = Math.atan2(fromY - p.y, fromX - p.x); // points from player toward the attacker
+    G.beatT = 0; // low-health heartbeat comes in immediately if this hurt us
+    G.hitStop = Math.max(G.hitStop, 0.04);
     G.shake = Math.min(24, G.shake + 8);
+    if (G.combo > 0) {
+      if (G.combo >= 2) floatText(p.x, p.y - 40, 'COMBO LOST', '#ff9d94', 11);
+      G.combo = 0;
+      G.comboT = 0;
+    }
     Audio2.hurt();
     fx('hit', clamp(amount / 20, 0.2, 1));
 
@@ -1676,12 +2092,21 @@
 
   function killZombie(z) {
     G.kills += 1;
-    G.score += z.score;
-    decal(z.x, z.y, z.radius * rand(1.4, 2.3));
-    particles(z.x, z.y, 16, { color: '#8c1414', speed: 260, life: 0.6, size: 4 });
-    particles(z.x, z.y, 6, { color: '#3f5c34', speed: 200, life: 0.5, size: 3 });
-    floatText(z.x, z.y - z.radius, `+${z.score}`, '#b6ff9a', z.type === 'brute' ? 17 : 12);
-    Audio2.gib();
+    const { mult, awarded } = awardKill(z.score);
+    const brute = z.type === 'brute';
+    decal(z.x, z.y, z.radius * rand(1.4, brute ? 2.7 : 2.3));
+    particles(z.x, z.y, brute ? 26 : 16, { color: '#8c1414', speed: brute ? 360 : 260, life: 0.6, size: 4 });
+    particles(z.x, z.y, brute ? 10 : 6, { color: '#3f5c34', speed: 200, life: 0.5, size: 3 });
+    if (brute) {
+      // heavies pop with sparks and a harder jolt of hit-stop / shake
+      particles(z.x, z.y, 12, { color: '#ffb86a', speed: 430, life: 0.38, size: 3, glow: true });
+      G.shake = Math.min(28, G.shake + 10);
+      G.hitStop = Math.max(G.hitStop, 0.11);
+    } else {
+      G.hitStop = Math.max(G.hitStop, z.type === 'runner' ? 0.028 : 0.05);
+    }
+    floatText(z.x, z.y - z.radius, `+${awarded}`, mult > 1 ? '#ffe08a' : '#b6ff9a', brute ? 17 : mult > 1 ? 14 : 12);
+    Audio2.gib(z.type, mult);
 
     const roll = Math.random();
     if (roll < 0.1) dropPickup(z.x, z.y, 'ammo');
@@ -1696,6 +2121,10 @@
     hidePrompt();
     G.focus = null;
     G.focusHold = 0;
+    G.combo = 0;
+    G.comboT = 0;
+    G.hitStop = 0;
+    G.beatT = 0;
     G.shake = 30;
     decal(G.player.x, G.player.y, 60, 'rgba(80,8,10,0.7)');
     particles(G.player.x, G.player.y, 30, { color: '#9c1111', speed: 320, life: 0.8, size: 5 });
@@ -2134,10 +2563,11 @@
     if (i < 0) return;
     G.zombies.splice(i, 1);
     G.kills += 1;
-    G.score += 30;
+    const { mult, awarded } = awardKill(30);
+    G.hitStop = Math.max(G.hitStop, 0.07);
     decal(z.x, z.y, z.radius * 1.3, 'rgba(70,8,10,0.5)');
     particles(z.x, z.y, 10, { color: '#6e1010', speed: 150, life: 0.45, size: 3 });
-    floatText(z.x, z.y - z.radius, 'SILENT +30', '#9fe9ff', 13);
+    floatText(z.x, z.y - z.radius, mult > 1 ? `SILENT +${awarded}` : 'SILENT +30', '#9fe9ff', 13);
     Audio2.burst(0.1, 500, 1.2, 0.22);
     Audio2.tone(90, 0.12, 0.16, 'triangle', 0.6);
     checkInteriorCleared();
@@ -2410,6 +2840,33 @@
       }
     }
 
+    // charted street grid (always known) + plaza disc
+    const rw = ROAD_HALF * 2 * s;
+    g.fillStyle = 'rgba(38, 48, 50, 0.92)';
+    for (const r of ROAD_CENTERS) {
+      g.fillRect(ox + r * s - rw / 2, oy, rw, WORLD_H * s);
+      g.fillRect(ox, oy + r * s - rw / 2, WORLD_W * s, rw);
+    }
+    g.strokeStyle = 'rgba(222, 198, 116, 0.34)';
+    g.lineWidth = 1.5;
+    g.setLineDash([9, 11]);
+    for (const r of ROAD_CENTERS) {
+      g.beginPath();
+      g.moveTo(ox + r * s, oy);
+      g.lineTo(ox + r * s, oy + WORLD_H * s);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(ox, oy + r * s);
+      g.lineTo(ox + WORLD_W * s, oy + r * s);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    g.strokeStyle = 'rgba(150, 205, 150, 0.28)';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(ox + PLAZA_X * s, oy + PLAZA_Y * s, PLAZA_R * s, 0, TAU);
+    g.stroke();
+
     // discovered buildings
     for (const b of G.buildings) {
       if (!b.discovered) continue;
@@ -2577,6 +3034,36 @@
       }
     }
     const sx = size / WORLD_W;
+
+    // charted street grid (always known) + plaza disc
+    const roadPx = ROAD_HALF * 2 * sx;
+    g.fillStyle = 'rgba(44, 56, 58, 0.82)';
+    for (const r of ROAD_CENTERS) {
+      g.fillRect(r * sx - roadPx / 2, 0, roadPx, size);
+      g.fillRect(0, r * sx - roadPx / 2, size, roadPx);
+    }
+    g.strokeStyle = 'rgba(222, 198, 116, 0.3)';
+    g.lineWidth = 1;
+    g.setLineDash([4, 5]);
+    for (const r of ROAD_CENTERS) {
+      g.beginPath();
+      g.moveTo(r * sx, 0);
+      g.lineTo(r * sx, size);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(0, r * sx);
+      g.lineTo(size, r * sx);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    g.fillStyle = 'rgba(26, 38, 30, 0.9)';
+    g.beginPath();
+    g.arc(PLAZA_X * sx, PLAZA_Y * sx, PLAZA_R * sx, 0, TAU);
+    g.fill();
+    g.strokeStyle = 'rgba(150, 205, 150, 0.3)';
+    g.lineWidth = 1.5;
+    g.stroke();
+
     for (const b of G.buildings) {
       if (!b.discovered) continue;
       g.fillStyle = b.cleared ? '#2c3a2c' : '#425a3e';
@@ -2664,6 +3151,7 @@
     if (S.screen === 'home') return ui.home;
     if (S.screen === 'pair') return ui.pair;
     if (S.screen === 'settings') return ui.settings;
+    if (S.screen === 'help') return ui.help;
     if (S.screen === 'ready') return ui.start;
     return null;
   }
@@ -2737,7 +3225,9 @@
       else if (dir === 'left') { if (ox >= -6) continue; primary = -ox; secondary = Math.abs(oy); }
       else if (dir === 'down') { if (oy <= 6) continue; primary = oy; secondary = Math.abs(ox); }
       else { if (oy >= -6) continue; primary = -oy; secondary = Math.abs(ox); }
-      const score = primary + secondary * 2.1;
+      let score = primary + secondary * 2.1;
+      // home screen: step down into the extra row left-to-right (OPEN MAP, then HOW TO PLAY)
+      if (root === ui.home && (dir === 'down' || dir === 'up')) score = primary * 14 + (r.left - cr.left);
       if (score < bestScore) { bestScore = score; best = el; }
     }
     if (!best) {
@@ -2771,6 +3261,7 @@
       if (!ui.pairContinue.disabled) ui.pairContinue.click();
       else ui.pairKeyboard.click();
     } else if (root === ui.settings) ui.setBack.click();
+    else if (root === ui.help) ui.helpBack.click();
     else if (root === ui.start) ui.startBtn.click();
     else if (root === ui.paused) togglePause();
     else if (root === ui.dead) {
@@ -2781,6 +3272,7 @@
 
   function menuBack(root) {
     if (root === ui.settings) ui.setBack.click();
+    else if (root === ui.help) ui.helpBack.click();
     else if (root === ui.pair) ui.pairBack.click();
     else if (root === ui.paused) togglePause();
     else if (root === ui.start) { if (!S.keyboard) showScreen('pair'); }
@@ -2848,8 +3340,21 @@
   }
 
   // ------------------------------------------------------------------ update
+  // threat-driven intensity for the adaptive score: 0 in menus / pause / transitions
+  function computeMood() {
+    const p = G.player;
+    if (!p || G.mode !== 'playing' || S.screen !== 'play' || S.busy || S.mapOpen) return 0;
+    let alerted = 0;
+    for (const z of G.zombies) if (z.alertT > 0) alerted++;
+    let m = 0.34 + Math.min(0.32, alerted * 0.045) + (G.waveActive ? 0.12 : 0);
+    if (p.hp <= 25) m += 0.12;
+    if (G.scene.kind === 'interior') m *= 0.78;
+    return clamp(m, 0, 0.86);
+  }
+
   function update(dt) {
     const input = readInput();
+    Audio2.setMood(computeMood());
 
     // map overlay works from home, pause and play; it captures all input while open
     if (input.map && !S.busy && (S.screen === 'home' || S.screen === 'ready' || S.screen === 'play') && G.mode !== 'dead') {
@@ -2888,6 +3393,13 @@
     G.time += dt;
     G.shake = Math.max(0, G.shake - dt * 26);
     G.hurt = Math.max(0, G.hurt - dt * 2.2);
+    if (G.comboT > 0) {
+      G.comboT -= dt;
+      if (G.comboT <= 0) {
+        G.comboT = 0;
+        G.combo = 0;
+      }
+    }
 
     if (G.mode !== 'playing') {
       // menus and ready/dead screens are fully driven by updateMenus above
@@ -2901,7 +3413,27 @@
       return;
     }
 
+    if (G.hitStop > 0) {
+      // brief impact freeze: the world holds its breath while particles / shake keep moving
+      G.hitStop = Math.max(0, G.hitStop - dt);
+      updateParticles(dt);
+      updateCamera(dt);
+      updateHud();
+      return;
+    }
+
     const p = G.player;
+
+    // low-health heartbeat + warning pulse
+    if (p.hp > 0 && p.hp <= 25) {
+      G.beatT -= dt;
+      if (G.beatT <= 0) {
+        G.beatT = 0.92;
+        Audio2.heartbeat();
+      }
+    } else {
+      G.beatT = 0;
+    }
 
     if (input.crouch) {
       p.crouch = !p.crouch;
@@ -3076,6 +3608,7 @@
         wave: G.wave,
         score: G.score,
         kills: G.kills,
+        combo: comboMult(),
         st: G.mode,
       });
     }
@@ -3365,7 +3898,8 @@
       b.life -= dt;
 
       let dead = false;
-      const steps = 2;
+      // adaptive substeps: fast rounds must not tunnel through small zombies at low frame rates
+      const steps = clamp(Math.ceil((Math.hypot(b.vx, b.vy) * dt) / 8), 2, 16);
       for (let s = 0; s < steps && !dead; s++) {
         b.x += (b.vx * dt) / steps;
         b.y += (b.vy * dt) / steps;
@@ -3461,6 +3995,10 @@
       pt.vy *= dragF;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
+      if (pt.shell) {
+        pt.rot += pt.vr * dt;
+        pt.vr *= dragF;
+      }
     }
     for (let i = G.texts.length - 1; i >= 0; i--) {
       const t = G.texts[i];
@@ -3527,7 +4065,7 @@
   }
 
   // ------------------------------------------------------------------ hud
-  const hudCache = { hp: -1, mag: -1, res: -1, wave: -1, score: -1, kills: -1, weapon: '', reload: null };
+  const hudCache = { hp: -1, mag: -1, res: -1, wave: -1, score: -1, kills: -1, weapon: '', reload: null, combo: -1 };
 
   // ------------------------------------------------------------------ gun figure (HUD)
   const gunCanvas = ui.gunFig;
@@ -3766,6 +4304,20 @@
       ui.stance.classList.toggle('hidden', !p.crouch);
     }
 
+    const mult = comboMult();
+    if (hudCache.combo !== mult) {
+      hudCache.combo = mult;
+      const show = mult >= 2;
+      ui.combo.classList.toggle('hidden', !show);
+      if (show) {
+        ui.comboMult.textContent = `×${mult}`;
+        ui.combo.classList.remove('bump');
+        void ui.combo.offsetWidth;
+        ui.combo.classList.add('bump');
+      }
+    }
+    if (mult >= 2) ui.comboBar.style.transform = `scaleX(${clamp(G.comboT / COMBO_WINDOW, 0, 1)})`;
+
     updatePromptDom();
     drawGun();
   }
@@ -3849,8 +4401,46 @@
       ctx.fillRect(0, 0, W, H);
     }
 
+    // low-health warning: pulsing red edges (the heartbeat audio runs in update)
+    const pp = G.player;
+    if (pp && G.mode === 'playing' && pp.hp > 0 && pp.hp <= 25) {
+      const k = 1 - pp.hp / 25;
+      ctx.globalAlpha = (0.46 + 0.22 * Math.sin(G.time * 6)) * (0.62 + 0.38 * k);
+      ctx.drawImage(redVignetteCanvas, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    if (G.hurt > 0 && G.mode === 'playing') drawHurtArc();
+
     drawWaypointEdge();
     drawReticle();
+  }
+
+  // red arc on the side the hit came from (helps you turn toward the threat)
+  function drawHurtArc() {
+    const a = G.hurt;
+    const r = Math.min(W, H) * 0.36;
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(G.hurtDir);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(255, 74, 56, ${a * 0.16})`;
+    ctx.lineWidth = 26;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -0.42, 0.42);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 96, 70, ${a * 0.85})`;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -0.34, 0.34);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255, 120, 92, ${a * 0.9})`;
+    ctx.beginPath();
+    ctx.moveTo(r + 22, 0);
+    ctx.lineTo(r - 2, -10);
+    ctx.lineTo(r - 2, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- outside buildings
@@ -4146,6 +4736,313 @@
   function drawGround(view) {
     ctx.fillStyle = gridPattern;
     ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+    drawStreets(view);
+  }
+
+  // ------------------------------------------------------------------ streets / plaza
+  let lampGlow = null;
+  function getLampGlow() {
+    if (lampGlow) return lampGlow;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
+    gr.addColorStop(0, 'rgba(255, 214, 138, 0.42)');
+    gr.addColorStop(0.3, 'rgba(255, 194, 104, 0.18)');
+    gr.addColorStop(0.65, 'rgba(255, 178, 88, 0.06)');
+    gr.addColorStop(1, 'rgba(255, 170, 80, 0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 256, 256);
+    lampGlow = c;
+    return c;
+  }
+
+  function drawStreets(view) {
+    const x0 = view.x0;
+    const y0 = view.y0;
+    const x1 = view.x1;
+    const y1 = view.y1;
+    const inX = (x, pad = 0) => x + pad > x0 && x - pad < x1;
+    const inY = (y, pad = 0) => y + pad > y0 && y - pad < y1;
+
+    // ---- central plaza (spawn clearing): paved disc + rings + evac-style marker
+    if (inX(PLAZA_X, PLAZA_R + 10) && inY(PLAZA_Y, PLAZA_R + 10)) {
+      ctx.fillStyle = '#18231c';
+      ctx.beginPath();
+      ctx.arc(PLAZA_X, PLAZA_Y, PLAZA_R, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(150, 205, 150, 0.15)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(PLAZA_X, PLAZA_Y, PLAZA_R - 10, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(150, 205, 150, 0.09)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(PLAZA_X, PLAZA_Y, PLAZA_R - 62, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(PLAZA_X, PLAZA_Y, 112, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(150, 205, 150, 0.055)';
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TAU;
+        ctx.beginPath();
+        ctx.moveTo(PLAZA_X + Math.cos(a) * 118, PLAZA_Y + Math.sin(a) * 118);
+        ctx.lineTo(PLAZA_X + Math.cos(a) * (PLAZA_R - 16), PLAZA_Y + Math.sin(a) * (PLAZA_R - 16));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255, 204, 112, 0.22)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(PLAZA_X, PLAZA_Y, 58, 0, TAU);
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(PLAZA_X - 22, PLAZA_Y);
+      ctx.lineTo(PLAZA_X + 22, PLAZA_Y);
+      ctx.moveTo(PLAZA_X, PLAZA_Y - 22);
+      ctx.lineTo(PLAZA_X, PLAZA_Y + 22);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(180, 225, 180, 0.12)';
+      ctx.font = '700 22px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('S A F E   Z O N E', PLAZA_X, PLAZA_Y + PLAZA_R - 92);
+    }
+
+    // ---- four paved walkways from the plaza out to the avenues (visual guides)
+    const walkEnd = 600 - ROAD_HALF; // plaza centre sits 600px from each avenue centre
+    const walkStart = PLAZA_R - 30;
+    const walkLen = walkEnd - walkStart;
+    const walkCol = '#1d2921';
+    for (const s of [-1, 1]) {
+      const vy = s < 0 ? PLAZA_Y - walkEnd : PLAZA_Y + walkStart;
+      if (inY(vy + walkLen / 2, walkLen / 2) && inX(PLAZA_X, WALK_HALF)) {
+        ctx.fillStyle = walkCol;
+        ctx.fillRect(PLAZA_X - WALK_HALF, vy, WALK_HALF * 2, walkLen);
+        ctx.strokeStyle = 'rgba(150, 205, 150, 0.1)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(PLAZA_X - WALK_HALF, vy);
+        ctx.lineTo(PLAZA_X - WALK_HALF, vy + walkLen);
+        ctx.moveTo(PLAZA_X + WALK_HALF, vy);
+        ctx.lineTo(PLAZA_X + WALK_HALF, vy + walkLen);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(210, 230, 200, 0.08)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([16, 26]);
+        ctx.beginPath();
+        ctx.moveTo(PLAZA_X, vy + 10);
+        ctx.lineTo(PLAZA_X, vy + walkLen - 10);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const hx = s < 0 ? PLAZA_X - walkEnd : PLAZA_X + walkStart;
+      if (inX(hx + walkLen / 2, walkLen / 2) && inY(PLAZA_Y, WALK_HALF)) {
+        ctx.fillStyle = walkCol;
+        ctx.fillRect(hx, PLAZA_Y - WALK_HALF, walkLen, WALK_HALF * 2);
+        ctx.strokeStyle = 'rgba(150, 205, 150, 0.1)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(hx, PLAZA_Y - WALK_HALF);
+        ctx.lineTo(hx + walkLen, PLAZA_Y - WALK_HALF);
+        ctx.moveTo(hx, PLAZA_Y + WALK_HALF);
+        ctx.lineTo(hx + walkLen, PLAZA_Y + WALK_HALF);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(210, 230, 200, 0.08)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([16, 26]);
+        ctx.beginPath();
+        ctx.moveTo(hx + 10, PLAZA_Y);
+        ctx.lineTo(hx + walkLen - 10, PLAZA_Y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // ---- pass 1: sidewalk aprons with curb edges and paving joints
+    for (const r of ROAD_CENTERS) {
+      if (inY(r, ROAD_HALF + SIDEWALK + 10)) {
+        ctx.fillStyle = '#232b24';
+        ctx.fillRect(x0, r - ROAD_HALF - SIDEWALK, x1 - x0, (ROAD_HALF + SIDEWALK) * 2);
+        ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let x = Math.floor(x0 / 90) * 90; x < x1; x += 90) {
+          ctx.moveTo(x, r - ROAD_HALF - SIDEWALK);
+          ctx.lineTo(x, r - ROAD_HALF);
+          ctx.moveTo(x, r + ROAD_HALF);
+          ctx.lineTo(x, r + ROAD_HALF + SIDEWALK);
+        }
+        ctx.stroke();
+      }
+      if (inX(r, ROAD_HALF + SIDEWALK + 10)) {
+        ctx.fillStyle = '#232b24';
+        ctx.fillRect(r - ROAD_HALF - SIDEWALK, y0, (ROAD_HALF + SIDEWALK) * 2, y1 - y0);
+        ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let y = Math.floor(y0 / 90) * 90; y < y1; y += 90) {
+          ctx.moveTo(r - ROAD_HALF - SIDEWALK, y);
+          ctx.lineTo(r - ROAD_HALF, y);
+          ctx.moveTo(r + ROAD_HALF, y);
+          ctx.lineTo(r + ROAD_HALF + SIDEWALK, y);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // ---- pass 2: asphalt over the aprons (clean crossings at intersections)
+    for (const r of ROAD_CENTERS) {
+      if (inY(r, ROAD_HALF + 10)) {
+        ctx.fillStyle = '#171d1e';
+        ctx.fillRect(x0, r - ROAD_HALF, x1 - x0, ROAD_HALF * 2);
+      }
+      if (inX(r, ROAD_HALF + 10)) {
+        ctx.fillStyle = '#171d1e';
+        ctx.fillRect(r - ROAD_HALF, y0, ROAD_HALF * 2, y1 - y0);
+      }
+    }
+    // curb edge lines
+    ctx.fillStyle = 'rgba(190, 210, 185, 0.16)';
+    for (const r of ROAD_CENTERS) {
+      if (inY(r, ROAD_HALF + SIDEWALK + 10)) {
+        ctx.fillRect(x0, r - ROAD_HALF - SIDEWALK, x1 - x0, 3);
+        ctx.fillRect(x0, r + ROAD_HALF + SIDEWALK - 3, x1 - x0, 3);
+      }
+      if (inX(r, ROAD_HALF + SIDEWALK + 10)) {
+        ctx.fillRect(r - ROAD_HALF - SIDEWALK, y0, 3, y1 - y0);
+        ctx.fillRect(r + ROAD_HALF + SIDEWALK - 3, y0, 3, y1 - y0);
+      }
+    }
+
+    // ---- lane edge lines + dashed centre lines (only between intersections)
+    ctx.fillStyle = 'rgba(208, 222, 206, 0.11)';
+    for (const r of ROAD_CENTERS) {
+      if (inY(r, ROAD_HALF + 10)) {
+        for (const [a, b] of ROAD_SPANS) {
+          const sx = Math.max(a, x0);
+          const ex = Math.min(b, x1);
+          if (ex - sx < 4) continue;
+          ctx.fillRect(sx, r - ROAD_HALF + 13, ex - sx, 3);
+          ctx.fillRect(sx, r + ROAD_HALF - 16, ex - sx, 3);
+        }
+      }
+      if (inX(r, ROAD_HALF + 10)) {
+        for (const [a, b] of ROAD_SPANS) {
+          const sy = Math.max(a, y0);
+          const ey = Math.min(b, y1);
+          if (ey - sy < 4) continue;
+          ctx.fillRect(r - ROAD_HALF + 13, sy, 3, ey - sy);
+          ctx.fillRect(r + ROAD_HALF - 16, sy, 3, ey - sy);
+        }
+      }
+    }
+    ctx.fillStyle = 'rgba(226, 198, 112, 0.42)';
+    for (const r of ROAD_CENTERS) {
+      if (inY(r, ROAD_HALF + 10)) {
+        for (const [a, b] of ROAD_SPANS) {
+          let x = Math.max(a + 16, Math.floor((x0 - 90) / 84) * 84);
+          const end = Math.min(b - 16, x1 + 90);
+          for (; x < end; x += 84) {
+            const sx = Math.max(x, a + 14);
+            const ex = Math.min(x + 44, b - 14);
+            if (ex - sx > 4) ctx.fillRect(sx, r - 2.5, ex - sx, 5);
+          }
+        }
+      }
+      if (inX(r, ROAD_HALF + 10)) {
+        for (const [a, b] of ROAD_SPANS) {
+          let y = Math.max(a + 16, Math.floor((y0 - 90) / 84) * 84);
+          const end = Math.min(b - 16, y1 + 90);
+          for (; y < end; y += 84) {
+            const sy = Math.max(y, a + 14);
+            const ey = Math.min(y + 44, b - 14);
+            if (ey - sy > 4) ctx.fillRect(r - 2.5, sy, 5, ey - sy);
+          }
+        }
+      }
+    }
+
+    // ---- zebra crossings on all four approaches of each intersection
+    ctx.fillStyle = 'rgba(222, 230, 216, 0.27)';
+    const cwOut = ROAD_HALF + 14;
+    const cwThick = 40;
+    for (const cx of ROAD_CENTERS) {
+      for (const cy of ROAD_CENTERS) {
+        if (!inX(cx, ROAD_HALF + 70) || !inY(cy, ROAD_HALF + 70)) continue;
+        for (let yy = cy - ROAD_HALF + 10; yy < cy + ROAD_HALF - 10; yy += 26) {
+          ctx.fillRect(cx - cwOut - cwThick, yy, cwThick, 14);
+          ctx.fillRect(cx + cwOut, yy, cwThick, 14);
+        }
+        for (let xx = cx - ROAD_HALF + 10; xx < cx + ROAD_HALF - 10; xx += 26) {
+          ctx.fillRect(xx, cy - cwOut - cwThick, 14, cwThick);
+          ctx.fillRect(xx, cy + cwOut, 14, cwThick);
+        }
+      }
+    }
+
+    // ---- wear: patches, manholes, cracks
+    ctx.fillStyle = 'rgba(8, 10, 11, 0.38)';
+    for (const p of ROAD_BITS.patches) {
+      if (p.x + p.w < x0 || p.x > x1 || p.y + p.h < y0 || p.y > y1) continue;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+    }
+    for (const m of ROAD_BITS.manholes) {
+      if (m.x + m.r < x0 || m.x - m.r > x1 || m.y + m.r < y0 || m.y - m.r > y1) continue;
+      ctx.fillStyle = 'rgba(8, 10, 10, 0.6)';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(130, 150, 140, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.lineWidth = 1.6;
+    for (const c of ROAD_BITS.cracks) {
+      if (c.x + c.len < x0 || c.x - c.len > x1 || c.y + c.len < y0 || c.y - c.len > y1) continue;
+      const dx = Math.cos(c.a) * c.len;
+      const dy = Math.sin(c.a) * c.len;
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(c.x + dx, c.y + dy);
+      ctx.lineTo(c.x + dx + Math.cos(c.a + 0.7) * c.len * 0.32, c.y + dy + Math.sin(c.a + 0.7) * c.len * 0.32);
+      ctx.stroke();
+    }
+
+    // ---- warm lamp light pools (additive bitmap) + pole bases
+    const lg = getLampGlow();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.55;
+    for (const l of LAMPS) {
+      if (l.x < x0 - 230 || l.x > x1 + 230 || l.y < y0 - 230 || l.y > y1 + 230) continue;
+      ctx.drawImage(lg, l.x - 230, l.y - 230, 460, 460);
+    }
+    ctx.restore();
+    for (const l of LAMPS) {
+      if (l.x < x0 - 20 || l.x > x1 + 20 || l.y < y0 - 20 || l.y > y1 + 20) continue;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(l.x + 3, l.y + 4, 9, 6, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#2c3630';
+      ctx.beginPath();
+      ctx.arc(l.x, l.y, 7, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffd98a';
+      ctx.beginPath();
+      ctx.arc(l.x, l.y, 3.4, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 220, 150, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(l.x, l.y, 11, 0, TAU);
+      ctx.stroke();
+    }
   }
 
   function drawDecor(view) {
@@ -4159,6 +5056,24 @@
   }
 
   let playerGlow = null;
+  let muzzleGlow = null;
+
+  function getMuzzleGlow() {
+    if (muzzleGlow) return muzzleGlow;
+    const c = document.createElement('canvas');
+    c.width = 180;
+    c.height = 180;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(90, 90, 2, 90, 90, 90);
+    gr.addColorStop(0, 'rgba(255, 232, 160, 0.85)');
+    gr.addColorStop(0.25, 'rgba(255, 200, 100, 0.35)');
+    gr.addColorStop(0.6, 'rgba(255, 170, 70, 0.1)');
+    gr.addColorStop(1, 'rgba(255, 150, 60, 0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 180, 180);
+    muzzleGlow = c;
+    return c;
+  }
 
   function drawPlayerGlow() {
     const p = G.player;
@@ -4188,9 +5103,78 @@
     }
   }
 
+  function drawCar(o) {
+    const L = 92;
+    const Wd = 44;
+    ctx.save();
+    ctx.translate(o.x, o.y);
+    ctx.rotate(o.rot);
+    // ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.roundRect(-L / 2 + 5, -Wd / 2 + 7, L, Wd, 11);
+    ctx.fill();
+    // tyres
+    ctx.fillStyle = '#0d1011';
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) ctx.fillRect(sx * 25 - 8, sy * (Wd / 2) - 4, 17, 8);
+    }
+    // body
+    ctx.fillStyle = o.color;
+    ctx.beginPath();
+    ctx.roundRect(-L / 2, -Wd / 2, L, Wd, 11);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // hood highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath();
+    ctx.roundRect(-L / 2 + 6, -Wd / 2 + 5, L - 12, 5, 2);
+    ctx.fill();
+    // cabin / roof
+    ctx.fillStyle = o.roof;
+    ctx.beginPath();
+    ctx.roundRect(-17, -Wd / 2 + 5, 38, Wd - 10, 7);
+    ctx.fill();
+    // windshield (front = +x) + rear glass
+    ctx.fillStyle = 'rgba(135, 180, 195, 0.38)';
+    ctx.beginPath();
+    ctx.moveTo(21, -Wd / 2 + 6);
+    ctx.lineTo(33, -Wd / 2 + 9);
+    ctx.lineTo(33, Wd / 2 - 9);
+    ctx.lineTo(21, Wd / 2 - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-17, -Wd / 2 + 6);
+    ctx.lineTo(-28, -Wd / 2 + 9);
+    ctx.lineTo(-28, Wd / 2 - 9);
+    ctx.lineTo(-17, Wd / 2 - 6);
+    ctx.closePath();
+    ctx.fill();
+    // headlights front / tail lights back
+    ctx.fillStyle = 'rgba(255, 240, 190, 0.82)';
+    ctx.fillRect(L / 2 - 5, -Wd / 2 + 5, 4, 8);
+    ctx.fillRect(L / 2 - 5, Wd / 2 - 13, 4, 8);
+    ctx.fillStyle = 'rgba(232, 72, 52, 0.8)';
+    ctx.fillRect(-L / 2 + 2, -Wd / 2 + 5, 4, 8);
+    ctx.fillRect(-L / 2 + 2, Wd / 2 - 13, 4, 8);
+    // rust / grime patch
+    ctx.fillStyle = 'rgba(58, 34, 24, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(o.rustX ?? 6, o.rustY ?? 9, 10, 4, 0.5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function drawObstacles(view) {
     for (const o of G.obstacles) {
       if (o.x < view.x0 - 80 || o.x > view.x1 + 80 || o.y < view.y0 - 80 || o.y > view.y1 + 80) continue;
+      if (o.type === 'car') {
+        drawCar(o);
+        continue;
+      }
       ctx.save();
       ctx.translate(o.x, o.y);
       ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -4456,6 +5440,12 @@
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
+      // warm light bloom around the muzzle
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = clamp(p.muzzle / 0.055, 0, 1) * 0.62;
+      ctx.drawImage(getMuzzleGlow(), 6 + gunLen + 16 + kick - 90, -90, 180, 180);
+      ctx.restore();
     }
 
     // head
@@ -4478,6 +5468,17 @@
     for (const pt of G.particles) {
       const a = clamp(pt.life / pt.max, 0, 1);
       const r = pt.r * (0.4 + a * 0.8);
+      if (pt.shell) {
+        // spent casing: a tiny spinning brass rectangle
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(-r * 1.8, -r * 0.62, r * 3.6, r * 1.24);
+        ctx.restore();
+        continue;
+      }
       if (pt.glow) {
         // additive halo instead of shadowBlur: far cheaper per particle in software raster
         ctx.globalCompositeOperation = 'lighter';
@@ -4629,5 +5630,7 @@
     focus: computeFocus,
     findPath: (sx, sy, tx, ty) => findPath(G.nav, sx, sy, tx, ty),
     hasLOS: (x1, y1, x2, y2, r = 8) => hasLOS(x1, y1, x2, y2, r),
+    damage: (n, x, y) => damagePlayer(n, x, y),
+    audio: Audio2,
   };
 })();

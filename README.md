@@ -15,7 +15,7 @@ npm start          # or: npm run dev   (auto-restarts on server.js edits)
 Open the printed URL on the gaming screen, e.g. `http://localhost:3000/`.
 
 1. You land on the **home screen**: `PLAY SINGLE PLAYER`, `MULTIPLAYER` (coming soon), `SETTINGS`
-   and `OPEN MAP`. Opening or reloading the page always brings you back here.
+   and the extra row `OPEN MAP` / `HOW TO PLAY` (field guide). Opening or reloading the page always brings you back here.
 2. Press **PLAY SINGLE PLAYER**. The pairing screen shows a QR code, the room code and a
    **4-character verification code** (letters + digits, e.g. `C5B8`).
 3. Scan the QR with your phone (same Wi-Fi). Hold the phone **sideways** and tap the screen to connect —
@@ -45,10 +45,12 @@ map viewer and **PLAY WITH KEYBOARD** run entirely in the browser.
 - **Multiplayer** is shown as `COMING SOON` and disabled.
 - **Open Map** on the home screen previews the next run's map (before you play, only the spawn
   clearing is revealed) and lets you place or remove a waypoint from the menu.
-- **Settings**: master volume, screen shake on/off, FPS counter on/off, best score with reset.
-  Settings and best score are saved in the browser (`localStorage`).
+- **How to Play** opens the field guide overlay (survival, city search, combos, stealth, phone pad and
+  keyboard controls); **BACK**, **Options / Esc** or Enter with nothing selected returns home.
+- **Settings**: master volume, screen shake on/off, FPS counter on/off, adaptive music on/off, best
+  score with reset. Settings and best score are saved in the browser (`localStorage`).
 - **Pause** (Options ≡ / P / Esc) only works while a run is in progress. On the home, pairing and
-  settings screens it is ignored.
+  settings screens it is ignored. The pause overlay prints a run summary (wave, score, kills, HP).
 - **Controller disconnected**: if the pairing device drops (page closed, phone sleeps/loses Wi-Fi,
   socket times out) during a run — or while paused — the game pauses itself, the **verification code
   is rotated to a new one**, and a full-screen `CONTROLLER DISCONNECTED` panel shows the QR, the room
@@ -76,7 +78,7 @@ The pad unlocks only once the server accepts the code (and asks again after a re
 | Options ≡ | Pause / resume · back out of a menu |
 | Create ⧉ | Toggle haptics (remembered on the phone) |
 | PS | Fullscreen toggle |
-| Touchpad | Live mirror of HP, ammo, wave, score — tap it to open/close the map |
+| Touchpad | Live mirror of HP, ammo, wave, score, an amber `×N COMBO` badge (from ×2) and a red pulse on the frame at ≤25 HP — tap it to open/close the map |
 | **R3** (press the right stick without dragging) | Interact — hold to enter/leave a building, search a container, silent takedown |
 | **L3** (press the left stick without dragging) | Toggle crouch (quiet walking); the L3 badge lights while crouched |
 | Touchpad tap | Open / close the map |
@@ -115,9 +117,13 @@ Menus: D-pad / left stick + ✕, Options back. In the map: left stick / D-pad cr
 
 ## Gameplay
 
-- Random city map (3600×3600): each run generates 8 buildings — houses, garages and stores — on a 3×3
-  street grid around the spawn clearing, each with its own door, interior layout, furniture, loot
-  containers and a few quiet zombies. Street props (crates, barrels, rocks) are scattered between them.
+- Random city map (3600×3600): each run generates 8 buildings — houses, garages and stores — in the
+  blocks of a street grid around the central **SAFE ZONE plaza**, each with its own door, interior
+  layout, furniture, loot containers and a few quiet zombies. Two avenues and two cross streets
+  (sidewalks, lane dashes, zebra crossings at the four intersections, faded patches/manholes/cracks)
+  are lined with warm streetlamp light pools, and the plaza has four paved paths out to the roads.
+  **Abandoned cars** sit in the avenue parking lanes as solid cover (they block movement and bullets
+  and are routed around by A*), along with scattered crates, barrels and rocks kept off the roads.
 - Endless waves: walkers, fast runners, and heavy brutes from wave 3. Zombies get tougher each wave.
   Waves wait while you are inside a building.
 - **Outside zombies stay calm by default**: they idle, look around and drift between random points
@@ -127,6 +133,18 @@ Menus: D-pad / left stick + ✕, Options back. In the map: left stick / D-pad cr
   zombies chase to the last place they saw/heard you and lose interest if you stay out of sight;
   when something is in the way they path around buildings and props on the street grid.
 - Kill zombies for score; they drop **ammo**, **medkits (+35 HP)** and **weapon crates** (SMG, shotgun, rifle).
+- **Combo chain**: kills (bullets or silent takedowns) within **3.4 s** of each other build a combo worth
+  `×min(8, chain)` score on the floating popup and the top HUD badge (`×2` … `×8`) with a draining bar.
+  Taking any damage breaks the chain (`COMBO LOST`).
+- **Game feel**: kills trigger a short hit-stop (walkers 50 ms, runners 28 ms, brutes 110 ms, takedowns
+  70 ms) with camera shake, gib bursts and cyan/amber feedback; brutes pop with extra sparks and shake.
+  Bullets eject spinning brass casings, muzzle flashes throw a warm bloom, and getting hit flashes the
+  screen red with an arc/arrow pointing toward the attacker.
+- **Low health** (≤25 HP): pulsing red edge vignette, a heartbeat sound and a red pulsing frame on the
+  phone touchpad.
+- **Adaptive music**: a procedural WebAudio score (Dm–Bb–Gm–Am pads, bass pulse, drums, echo arp) runs
+  under gameplay, stays quiet while exploring and intensifies with alerted zombies, active waves,
+  interior tension and low HP; it fades out in menus/pause/death. Toggle in Settings → `MUSIC`.
 - You start with an infinite-reserve pistol; other weapons only work once you've picked one up.
 - Clearing a wave heals 18 HP and drops ammo; every second wave clear drops a weapon.
 - The bottom-right HUD shows a live side profile of your equipped weapon: it kicks with recoil, flashes
@@ -139,21 +157,23 @@ Menus: D-pad / left stick + ✕, Options back. In the map: left stick / D-pad cr
   (0.85 s) — the screen fades to black and you step inside, zoomed in on the interior. Hold the same
   key at the exit (`LEAVE <NAME>`) to step back out. The interact key must be released between
   actions, so holding it through the fade never chains an instant exit.
-- **Minimap** (top-left): unexplored cells stay dark; walking reveals the area around you, and
-  getting close to a building reveals its footprint, door and name (+15 score). Inside a building it
-  switches to the floor plan: walls, unsearched containers in amber, exit in cyan.
+- **Minimap** (top-left): unexplored cells stay dark; the **street grid is always charted** as dark
+  avenues with dashed centre lines, plus the central plaza disc. Walking reveals the surroundings,
+  and getting close to a building reveals its footprint, door and name (+15 score). Inside a building
+  it switches to the floor plan: walls, unsearched containers in amber, exit in cyan.
 - **Stealth**: inside buildings zombies are quiet wanderers. Standing footsteps alert them within
   ~280 px; **crouch-walking is silent**. They also notice you in their forward sight cone (~250 px)
   or if you bump into them. Gunfire wakes everything in the house.
 - **Silent takedown**: crouch (badge `CROUCHED · QUIET`) and get behind an unaware zombie — the prompt
-  turns into `SILENT TAKEDOWN`; hold interact briefly to kill it silently (+30 score, no noise).
+  turns into `SILENT TAKEDOWN`; hold interact briefly to kill it silently (+30 base score, ×combo
+  if chained, no noise).
 - **Clear a house**: kill all its zombies to mark it `CLEARED` (+75 score) and drop a medkit.
 - **Search containers**: fridges, drawers, shelves, cabinets and workbenches (hold interact ~0.45 s).
   Houses/stores give food (+15 HP, or +20 score if full), ammo if you own a gun, and rarely a weapon;
   garages are the place for ammo, guns and extra magazines. Every search gives +5 score.
 - **Map overlay** (`M`, phone touchpad tap, gamepad touchpad, or the `OPEN MAP` buttons on
-  the home and pause screens): shows explored cells, discovered buildings with door dots, your
-  position and an `+` crosshair. Move the crosshair and confirm to drop a **waypoint**.
+  the home and pause screens): shows explored cells, the always-known street grid and plaza, discovered
+  buildings with door dots, your position and an `+` crosshair. Move the crosshair and confirm to drop a **waypoint**.
   A waypoint in an explored area is a yellow diamond on the map/minimap and a pulsing marker with an
   off-screen edge arrow and distance in metres; a waypoint set on an **unexplored** spot is only a grey
   `+` mark labelled `MARK`. The waypoint clears when you get within ~110 px of it (+25 score) or when

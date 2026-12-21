@@ -28,6 +28,7 @@
     <div class="hud-top">
       <div id="score-text">0</div>
       <div id="kills-text">0 KILLS</div>
+      <div id="combo" class="hidden"><b id="combo-mult">×2</b><span>COMBO</span><i><em id="combo-bar"></em></i></div>
     </div>
     <div id="interact" class="hidden">
       <div class="int-row"><b id="int-key">F</b><span id="int-text">HOLD TO ENTER</span></div>
@@ -68,8 +69,9 @@
         <b>SETTINGS</b>
       </button>
     </nav>
-    <nav class="home-extra" aria-label="Map">
+    <nav class="home-extra" aria-label="Map and guide">
       <button id="home-map" class="ghost-btn" type="button">OPEN MAP</button>
+      <button id="home-help" class="ghost-btn" type="button">HOW TO PLAY</button>
     </nav>
     <div class="nav-hint">D-PAD / ARROWS — SELECT · ✕ / ENTER — CONFIRM</div>
     <div class="home-foot">PHONE CONTROLLER · SCAN · VERIFY · PLAY</div>
@@ -124,6 +126,11 @@
         <input id="set-fps" type="checkbox" />
         <b id="set-fps-val">OFF</b>
       </label>
+      <label class="set-row">
+        <span>MUSIC</span>
+        <input id="set-music" type="checkbox" />
+        <b id="set-music-val">ON</b>
+      </label>
       <div class="set-row static">
         <span>BEST SCORE</span>
         <b id="set-best">0</b>
@@ -161,6 +168,7 @@
   <div id="paused" class="overlay hidden">
     <div class="dead-title">PAUSED</div>
     <p class="start-msg" id="pause-msg">Press ✕ on the controller (or P / Enter) to resume</p>
+    <div class="pause-stats" id="pause-stats"></div>
     <div class="pause-actions">
       <button id="pause-map" class="ghost-btn" type="button">MAP</button>
       <button id="pause-home" class="ghost-btn" type="button">QUIT TO MENU</button>
@@ -196,6 +204,44 @@
     </div>
   </div>
 
+  <!-- ============================================================ FIELD GUIDE -->
+  <div id="help" class="overlay hidden">
+    <div class="panel help-panel">
+      <div class="panel-title">FIELD GUIDE</div>
+      <p class="help-lead">The city never sleeps. Hold out through endless waves, scavenge the buildings for weapons and meds, and keep moving — guns are loud, walls are cover, and anything that hears you will come looking.</p>
+      <div class="help-grid">
+        <section>
+          <h4>SURVIVE THE NIGHT</h4>
+          <p>Each wave rises in the streets around you. Clear every last one to earn a bonus, some health and a supply drop. Outside, zombies stay calm until they see or hear you — running and shooting wakes them up.</p>
+        </section>
+        <section>
+          <h4>SEARCH THE CITY</h4>
+          <p>Every building has a lit door. Hold interact to step inside: interiors are tighter, louder places with loot crates, a few sleepwalking zombies and a <b>+75</b> clear bonus. The map fills in as you explore; streets are always charted.</p>
+        </section>
+        <section>
+          <h4>COMBAT &amp; COMBOS</h4>
+          <p>Chain kills within 3.4 s to build a combo worth up to <b>×8</b> score — taking a hit breaks it. Runners close fast, brutes hit hard. Dash gives brief invulnerability. Reload behind cover.</p>
+        </section>
+        <section>
+          <h4>STEALTH</h4>
+          <p>Crouch (L3 / C) to walk quietly and shrink the distance zombies can spot you from. Inside, sneak up directly behind one and hold interact for a silent takedown and extra score.</p>
+        </section>
+        <section>
+          <h4>PHONE PAD</h4>
+          <p>Left stick / D-pad move · right stick aim, push to fire · R2 fire · L2 / ○ dash · □ reload · L1 / R1 / △ cycle weapon · R3 hold interact · click L3 crouch · tap touchpad map · Options pause / back · ✕ confirm.</p>
+        </section>
+        <section>
+          <h4>KEYBOARD &amp; MOUSE</h4>
+          <p>WASD / arrows move · mouse aim, click fire · R reload · Space dash · Tab or 1–4 weapon · F / E hold interact · C crouch · M map · P / Esc pause / back · Enter confirm · Q toggle QR. Gamepads work too.</p>
+        </section>
+      </div>
+      <div class="set-actions help-actions">
+        <button id="help-back" class="big-btn" type="button">BACK</button>
+      </div>
+      <div class="nav-hint">D-PAD / ARROWS — SELECT · ✕ / ENTER — CONFIRM · OPTIONS / ESC — BACK</div>
+    </div>
+  </div>
+
   <!-- ============================================================ MAP -->
   <div id="map" class="overlay hidden">
     <div class="map-head">
@@ -209,6 +255,7 @@
         <span><i class="lg-known"></i>WAYPOINT</span>
         <span><i class="lg-dark"></i>MARK (UNDISCOVERED)</span>
         <span><i class="lg-house"></i>BUILDING</span>
+        <span><i class="lg-road"></i>STREET</span>
       </div>
     </div>
     <div class="map-hint" id="map-hint">STICK / WASD — MOVE CROSSHAIR · ✕ / F / ENTER / CLICK — SET WAYPOINT · □ / R — REMOVE · OPTIONS / ESC — CLOSE</div>

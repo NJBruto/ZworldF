@@ -51,6 +51,7 @@
     btnOptions: $('btnOptions'),
 
     touchpad: $('touchpad'),
+    combo: $('tp-combo'),
   };
 
   if (ROOM) {
@@ -202,6 +203,13 @@
           el.ammo.textContent = msg.ammo ?? '—';
           el.wave.textContent = msg.wave ?? '—';
           el.score.textContent = msg.score ?? '—';
+          if (el.combo) {
+            const n = Number(msg.combo) || 0;
+            const show = n >= 2;
+            if (show) el.combo.textContent = `×${n} COMBO`;
+            el.combo.classList.toggle('show', show);
+          }
+          if (el.touchpad) el.touchpad.classList.toggle('lowhp', typeof msg.hp === 'number' && msg.hp > 0 && msg.hp <= 25);
           if (typeof msg.hp === 'number') {
             const pct = Math.max(0, Math.min(1, msg.hp / 100));
             el.hpFill.style.transform = `scaleX(${pct})`;
@@ -261,6 +269,7 @@
     if (kind === 'hit') navigator.vibrate([18, 22, 34]);
     else if (kind === 'shot') navigator.vibrate(Math.round(6 + p * 8));
     else if (kind === 'pickup') navigator.vibrate([10, 30, 10]);
+    else if (kind === 'combo') navigator.vibrate([10, 20, Math.round(12 + p * 24)]);
     else if (kind === 'death') navigator.vibrate([90, 60, 160]);
   }
 

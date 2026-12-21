@@ -809,7 +809,7 @@ canvas#game {
   box-shadow: 0 0 10px rgba(132, 255, 106, 0.5);
 }
 
-.home-extra { margin-top: 4px; }
+.home-extra { margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .home-extra .ghost-btn { margin-top: 0; font-size: 10px; padding: 8px 16px; }
 
 .pause-actions {
@@ -884,6 +884,7 @@ canvas#game {
 .lg-known { background: #ffd45a; transform: rotate(45deg); }
 .lg-dark { border: 1px solid rgba(217, 245, 210, 0.45); }
 .lg-house { background: #3d5a3c; }
+.lg-road { background: #2b3638; }
 
 .map-hint {
   font-size: 9px;
@@ -962,3 +963,116 @@ input.nav-focus { outline: none; }
 }
 .set-row input.nav-focus[type='range'] { filter: drop-shadow(0 0 6px rgba(132, 255, 106, 0.8)); }
 .set-row input.nav-focus[type='checkbox'] { box-shadow: 0 0 0 2px var(--green), 0 0 14px rgba(132, 255, 106, 0.6); }
+
+/* ---------------------------------------------------------------- combo badge (HUD) */
+
+#combo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 6px auto 0;
+  padding: 3px 11px 5px;
+  width: max-content;
+  border: 1px solid rgba(255, 208, 98, 0.42);
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(60, 42, 10, 0.72), rgba(24, 16, 4, 0.75));
+  box-shadow: 0 0 22px rgba(255, 190, 80, 0.22), inset 0 0 14px rgba(255, 190, 80, 0.07);
+  color: #ffe3a0;
+  font-size: 9.5px;
+  letter-spacing: 0.26em;
+  text-indent: 0.26em;
+  transform-origin: center top;
+}
+#combo b {
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-indent: 0;
+  color: #ffd45a;
+  text-shadow: 0 0 14px rgba(255, 190, 80, 0.6);
+}
+#combo i {
+  width: 84px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 208, 98, 0.18);
+  overflow: hidden;
+}
+#combo em {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #ffb347, #ffe9a8);
+  transform-origin: left center;
+}
+#combo.bump { animation: comboPop 220ms cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+@keyframes comboPop {
+  0% { transform: scale(1.34); filter: brightness(1.55); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+/* ---------------------------------------------------------------- field guide */
+
+.help-panel {
+  width: min(920px, 94vw);
+  max-height: 94vh;
+  overflow-y: auto;
+  text-align: left;
+}
+.help-panel .panel-title { text-align: center; letter-spacing: 0.34em; }
+.help-lead {
+  margin: 0 0 16px;
+  font-size: 11.5px;
+  line-height: 1.75;
+  letter-spacing: 0.05em;
+  color: rgba(217, 245, 210, 0.68);
+  text-align: center;
+}
+.help-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px;
+}
+.help-grid section {
+  padding: 10px 13px 11px;
+  border: 1px solid rgba(132, 255, 106, 0.14);
+  border-left: 2px solid rgba(132, 255, 106, 0.45);
+  border-radius: 3px;
+  background: rgba(132, 255, 106, 0.035);
+}
+.help-grid h4 {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: var(--green);
+}
+.help-grid p {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.68;
+  color: rgba(217, 245, 210, 0.68);
+}
+.help-grid b { color: #ffe08a; }
+.help-actions { justify-content: center; margin-top: 16px; }
+.help-panel::-webkit-scrollbar { width: 6px; }
+.help-panel::-webkit-scrollbar-thumb { background: rgba(132, 255, 106, 0.25); border-radius: 3px; }
+@media (max-width: 640px) {
+  .help-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------------------------------------------------------------- pause summary */
+
+.pause-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 22px;
+  margin-top: 2px;
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  color: rgba(217, 245, 210, 0.45);
+}
+.pause-stats div { display: flex; align-items: baseline; gap: 8px; }
+.pause-stats b { color: #eaffdf; font-size: 14px; letter-spacing: 0.08em; }
