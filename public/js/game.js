@@ -72,6 +72,18 @@
     intFill: $('int-fill'),
     fade: $('fade'),
 
+    inv: $('inv'),
+    invChestName: $('inv-chest-name'),
+    invSub: $('inv-sub'),
+    invToast: $('inv-toast'),
+    invPlayerCap: $('inv-player-cap'),
+    invChestCap: $('inv-chest-cap'),
+    invPlayerGrid: $('inv-player-grid'),
+    invChestGrid: $('inv-chest-grid'),
+    invLoadout: $('inv-loadout'),
+    invChestNote: $('inv-chest-note'),
+    invDetail: $('inv-detail'),
+
     map: $('map'),
     mapCanvas: $('map-canvas'),
     mapSub: $('map-sub'),
@@ -389,6 +401,12 @@
     mapOpen: false,
     mapWasPlaying: false,
     mapCursor: { x: WORLD_W / 2, y: WORLD_H / 2 },
+    invOpen: false, // dual-inventory search overlay (world paused)
+    invWasPlaying: false,
+    invC: null, // container whose chest is open
+    invCursor: { side: 'player', idx: 0 },
+    invHeld: null, // { side, idx } picked up with triangle for rearrange / swap
+    inv: null, // edge latches + nav repeat state while the overlay is open
     busy: false, // scene transition fade in progress
     interactLatch: false, // interact must be released after a transition before another hold starts
   };
@@ -694,7 +712,7 @@
   const ctrl = {
     mx: 0, my: 0, ax: 0, ay: 0, fire: false, interact: false,
     crouch: false, map: false,
-    reload: false, dash: false, start: false, pause: false, weapon: 0,
+    reload: false, dash: false, start: false, pause: false, weapon: 0, tri: false,
   };
 
   async function initSession() {
@@ -779,6 +797,7 @@
         if (msg.p) ctrl.pause = true;
         if (msg.c) ctrl.crouch = true;
         if (msg.m) ctrl.map = true;
+        if (msg.tr) ctrl.tri = true;
         if (msg.w === 1) ctrl.weapon = 1;
         else if (msg.w === -1) ctrl.weapon = -1;
       }
@@ -900,6 +919,7 @@
 
   function enterDisconnectPause() {
     if (S.kiosk || S.keyboard) return;
+    if (S.invOpen) closeInventory(true);
     if (G.mode !== 'playing' && G.mode !== 'paused') return;
     if (S.mapOpen) closeMap(true);
     if (G.mode === 'playing') {
@@ -961,6 +981,7 @@
   }
 
   function showScreen(name) {
+    if (S.invOpen) closeInventory(true);
     if (S.mapOpen) closeMap(true);
     clearMenuFocus();
     S.screen = name;
@@ -1037,6 +1058,7 @@
     if (k === 'c') ctrl.crouch = true;
     if (k === 'm') ctrl.map = true;
     if (k === 'p' || k === 'escape') ctrl.pause = true;
+    if (k === 't') ctrl.tri = true; // triangle: cycle weapon in play, pick up / move items in a chest
     if (k === 'tab') ctrl.weapon = e.shiftKey ? -1 : 1;
     if (k === '1') selectWeapon('pistol');
     if (k === '2') selectWeapon('smg');
@@ -1074,9 +1096,9 @@
 
   const pad = {
     mx: 0, my: 0, ax: 0, ay: 0, fire: false, reload: false, dash: false, start: false, pause: false, weapon: 0,
-    interact: false, crouch: false, map: false, connected: false,
+    interact: false, crouch: false, map: false, tri: false, connected: false,
   };
-  const padHeld = { l3: false, touch: false, cross: false, opt: false };
+  const padHeld = { l3: false, touch: false, cross: false, opt: false, tri: false };
 
   function pollGamepad() {
     pad.reload = false;
@@ -1084,6 +1106,7 @@
     pad.start = false;
     pad.pause = false;
     pad.weapon = 0;
+    pad.tri = false;
     pad.interact = false;
     pad.crouch = false;
     pad.map = false;
@@ -1104,6 +1127,7 @@
       padHeld.touch = false;
       padHeld.cross = false;
       padHeld.opt = false;
+      padHeld.tri = false;
       return;
     }
     const dz = (v) => (Math.abs(v) < 0.16 ? 0 : v);
@@ -1132,6 +1156,9 @@
     padHeld.opt = opt;
     if (btn(5)) pad.weapon = 1; // R1
     else if (btn(4)) pad.weapon = -1; // L1
+    const tri = btn(3); // triangle: edge-triggered (cycle weapon / pick up inventory item)
+    if (tri && !padHeld.tri) pad.tri = true;
+    padHeld.tri = tri;
     pad.interact = btn(11); // R3 hold: interact
     const l3 = btn(10); // L3: crouch toggle
     if (l3 && !padHeld.l3) pad.crouch = true;
@@ -1143,7 +1170,7 @@
 
   const merged = {
     mx: 0, my: 0, ax: 0, ay: 0, fire: false, reload: false, dash: false, start: false, pause: false, weapon: 0,
-    interact: false, crouch: false, map: false, aimFrom: 'none',
+    interact: false, crouch: false, map: false, tri: false, aimFrom: 'none',
   };
 
   function readInput() {
@@ -1163,6 +1190,7 @@
     merged.interact = false;
     merged.crouch = false;
     merged.map = false;
+    merged.tri = false;
     merged.aimFrom = 'none';
 
     if (ctrlLive) {
@@ -1182,6 +1210,7 @@
     merged.pause = merged.pause || ctrl.pause;
     merged.crouch = merged.crouch || ctrl.crouch;
     merged.map = merged.map || ctrl.map;
+    merged.tri = merged.tri || ctrl.tri;
     if (ctrl.weapon) merged.weapon = ctrl.weapon;
     ctrl.reload = false;
     ctrl.dash = false;
@@ -1189,6 +1218,7 @@
     ctrl.pause = false;
     ctrl.crouch = false;
     ctrl.map = false;
+    ctrl.tri = false;
     ctrl.weapon = 0;
 
     if (pad.connected) {
@@ -1204,6 +1234,7 @@
       merged.interact = merged.interact || pad.interact;
       merged.crouch = merged.crouch || pad.crouch;
       merged.map = merged.map || pad.map;
+      merged.tri = merged.tri || pad.tri;
       if (pad.weapon) merged.weapon = pad.weapon;
       if (Math.hypot(pad.ax, pad.ay) > 0.2) {
         merged.ax = pad.ax;
@@ -1224,7 +1255,7 @@
       merged.my = ky;
     }
     if (mouse.down) merged.fire = true;
-    if (keys[' ']) merged.dash = true;
+    if (keys[' '] && !S.invOpen) merged.dash = true;
     if (keys['f'] || keys['e']) merged.interact = true;
 
     if (performance.now() - mouse.t < 2500 && mouse.active) merged.aimFrom = 'mouse';
@@ -1558,6 +1589,14 @@
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) G.map.explored[j * MAP_COLS + i] = 1;
   }
 
+  const INV_SLOTS = 12;
+  const INV_COLS = 4;
+  const INV_ROWS = INV_SLOTS / INV_COLS;
+  const INV_STACK_MAX = { weapon: 1, ammo: 5, med: 5, food: 5 };
+  const ITEM_RANK = { weapon: 0, ammo: 1, med: 2, food: 3 };
+  const ITEM_GLYPH = { smg: 'SMG', shotgun: 'SG', rifle: 'AR', ammo: '≡', med: '✚', food: '◒' };
+  const ITEM_COLOR = { smg: '#8fdcff', shotgun: '#ffb27a', rifle: '#bff6ff', ammo: '#ffe08a', med: '#7dff8a', food: '#ffc46b' };
+
   function newPlayer() {
     return {
       x: WORLD_W / 2,
@@ -1586,13 +1625,23 @@
       crouch: false,
       outsideX: WORLD_W / 2,
       outsideY: WORLD_H / 2,
+      inv: startingBackpack(),
     };
+  }
+
+  function startingBackpack() {
+    const inv = new Array(INV_SLOTS).fill(null);
+    inv[0] = { kind: 'med', qty: 1 };
+    return inv;
   }
 
   function resetRun() {
     // a fresh/reset run is never paused or playing: boot and reload always land on the home page
     G.mode = 'ready';
     G.disc = false;
+    if (S.invOpen) closeInventory(true);
+    S.invWasPlaying = false;
+    if (ui.inv) ui.inv.classList.add('hidden');
     G.time = 0;
     G.wave = 0;
     G.waveActive = false;
@@ -2115,6 +2164,7 @@
   }
 
   function die() {
+    if (S.invOpen) closeInventory(true);
     G.mode = 'dead';
     G.deadAt = performance.now();
     clearMenuFocus();
@@ -2573,71 +2623,712 @@
     checkInteriorCleared();
   }
 
-  // ---- loot
-  function giveFood() {
-    const p = G.player;
-    if (p.hp < p.maxHp) {
-      const heal = Math.min(15, p.maxHp - p.hp);
-      p.hp += heal;
-      floatText(p.x, p.y - 28, `+${Math.round(heal)} HP`, '#7dff8a', 14);
-    } else {
-      G.score += 20;
-      floatText(p.x, p.y - 28, 'FOOD +20', '#7dff8a', 13);
+  // ---- items & dual inventory
+  let invToastTimer = 0;
+
+  function cloneItem(it) {
+    return it ? { ...it } : null;
+  }
+
+  function itemKey(it) {
+    return it.kind + ':' + (it.id || '');
+  }
+
+  function stackMax(it) {
+    return it.kind === 'weapon' ? 1 : INV_STACK_MAX[it.kind] || 1;
+  }
+
+  function itemName(it) {
+    if (!it) return 'ITEM';
+    if (it.kind === 'weapon') return `${WEAPONS[it.id] ? WEAPONS[it.id].name : String(it.id).toUpperCase()} CRATE`;
+    if (it.kind === 'ammo') return 'AMMO BOX';
+    if (it.kind === 'med') return 'MEDKIT';
+    if (it.kind === 'food') return 'FOOD';
+    return 'ITEM';
+  }
+
+  function itemShort(it) {
+    if (!it) return '';
+    if (it.kind === 'weapon') return WEAPONS[it.id] ? WEAPONS[it.id].name : String(it.id).toUpperCase();
+    if (it.kind === 'ammo') return 'AMMO';
+    if (it.kind === 'med') return 'MEDKIT';
+    if (it.kind === 'food') return 'FOOD';
+    return 'ITEM';
+  }
+
+  function itemGlyph(it) {
+    if (!it) return '?';
+    if (it.kind === 'weapon') return ITEM_GLYPH[it.id] || 'GUN';
+    return ITEM_GLYPH[it.kind] || '?';
+  }
+
+  function itemColor(it) {
+    if (!it) return '#eaffdf';
+    if (it.kind === 'weapon') return ITEM_COLOR[it.id] || '#9fe9ff';
+    return ITEM_COLOR[it.kind] || '#eaffdf';
+  }
+
+  function itemDesc(it) {
+    if (!it) return '';
+    if (it.kind === 'weapon') {
+      const w = WEAPONS[it.id];
+      return `Weapon crate — unlocks the ${w ? w.name : 'gun'} with ammo, or adds reserve ammo if you already own it.`;
     }
+    if (it.kind === 'ammo') return 'Ammo box — ✕ uses one to add a full magazine to every owned gun (needs a gun).';
+    if (it.kind === 'med') return 'Medkit — ✕ uses one to restore 35 HP.';
+    if (it.kind === 'food') return 'Food — ✕ uses one to restore 15 HP, or +20 score when HP is full.';
+    return '';
   }
 
-  function grantWeapon(id) {
-    const p = G.player;
-    const w = WEAPONS[id];
-    p.mag[id] = w.mag;
-    p.res[id] = (p.res[id] || 0) + w.mag * 2;
-    floatText(p.x, p.y - 28, `+${w.name}`, '#9fe9ff', 15);
-    return 'weapon';
+  function invArray(side) {
+    if (side === 'player') return G.player ? G.player.inv : null;
+    return S.invC ? S.invC.inv : null;
   }
 
-  function giveAmmo(rich) {
-    const p = G.player;
-    const owned = ['smg', 'shotgun', 'rifle'].filter((k) => ownsWeapon(k));
-    if (!owned.length) {
-      // no gun at home: only garages sometimes turn up a weapon with the ammo
-      if (rich && Math.random() < 0.65) {
-        grantWeapon(pick(['smg', 'shotgun', 'rifle']));
-        floatText(p.x, p.y - 50, 'FOUND A GUN!', '#ffe08a', 13);
-        return 'weapon';
+  function invItemAt(side, idx) {
+    const arr = invArray(side);
+    return arr && arr[idx] ? arr[idx] : null;
+  }
+
+  function hasItems(arr) {
+    return !!(arr && arr.some(Boolean));
+  }
+
+  function containerHasItems(c) {
+    return !!(c && hasItems(c.inv));
+  }
+
+  // put a stack (or part of it) into an inventory, merging stacks first; mutates
+  // existing stacks and new slot objects, never the source item
+  function addStackToInv(inv, item) {
+    if (!inv || !item || !(item.qty > 0)) return { moved: 0, left: item && item.qty ? item.qty : 0 };
+    const original = item.qty;
+    let left = original;
+    const max = stackMax(item);
+    const key = itemKey(item);
+    if (max > 1) {
+      for (let i = 0; i < inv.length && left > 0; i++) {
+        const t = inv[i];
+        if (t && itemKey(t) === key && t.qty < max) {
+          const add = Math.min(max - t.qty, left);
+          t.qty += add;
+          left -= add;
+        }
       }
-      floatText(p.x, p.y - 28, 'AMMO — NO GUN', '#c8c8b0', 12);
-      return 'none';
     }
-    const n = rich ? 2 : 1;
-    for (const k of owned) p.res[k] += WEAPONS[k].mag * n;
-    floatText(p.x, p.y - 28, `+AMMO ×${n}`, '#ffe08a', 14);
-    return 'ammo';
+    for (let i = 0; i < inv.length && left > 0; i++) {
+      if (!inv[i]) {
+        const take = Math.min(max, left);
+        inv[i] = { ...item, qty: take };
+        left -= take;
+      }
+    }
+    return { moved: original - left, left };
+  }
+
+  function sortInventory(inv) {
+    if (!inv) return;
+    const items = inv.filter(Boolean).map(cloneItem);
+    const merged = [];
+    for (const it of items) {
+      const max = stackMax(it);
+      let left = it.qty;
+      if (max > 1) {
+        for (const t of merged) {
+          if (left <= 0) break;
+          if (itemKey(t) === itemKey(it) && t.qty < max) {
+            const add = Math.min(max - t.qty, left);
+            t.qty += add;
+            left -= add;
+          }
+        }
+      }
+      while (left > 0) {
+        const take = Math.min(max, left);
+        merged.push({ ...it, qty: take });
+        left -= take;
+      }
+    }
+    merged.sort((a, b) => {
+      const ra = ITEM_RANK[a.kind] ?? 9;
+      const rb = ITEM_RANK[b.kind] ?? 9;
+      if (ra !== rb) return ra - rb;
+      const wa = WEAPON_ORDER.indexOf(a.id);
+      const wb = WEAPON_ORDER.indexOf(b.id);
+      if (wa !== wb) return wa - wb;
+      return (b.qty || 1) - (a.qty || 1);
+    });
+    for (let i = 0; i < inv.length; i++) inv[i] = merged[i] || null;
+  }
+
+  function ensureContainerLoot(c) {
+    if (!c) return;
+    if (c.inv) return;
+    const inv = new Array(INV_SLOTS).fill(null);
+    const put = (item) => addStackToInv(inv, item);
+    const garage = G.scene.kind === 'interior' && G.scene.b && G.scene.b.type === 'garage';
+    const r = Math.random();
+    if (garage) {
+      if (r < 0.4) put({ kind: 'ammo', qty: 2 });
+      else if (r < 0.55) put({ kind: 'weapon', id: pick(['smg', 'shotgun', 'rifle']), qty: 1 });
+      else if (r < 0.82) put({ kind: 'food', qty: randInt(1, 2) });
+      else if (r < 0.9) put({ kind: 'med', qty: 1 });
+    } else {
+      if (r < 0.5) put({ kind: 'food', qty: randInt(1, 2) });
+      else if (r < 0.68) put({ kind: 'ammo', qty: 1 });
+      else if (r < 0.72) put({ kind: 'weapon', id: pick(['smg', 'shotgun', 'rifle']), qty: 1 });
+      else if (r < 0.82) put({ kind: 'med', qty: 1 });
+    }
+    c.inv = inv;
+  }
+
+  function dropInventoryItem(x, y, item, noCollect = true) {
+    if (!item) return;
+    G.pickups.push({
+      x: clamp(x, 20, G.bounds.w - 20),
+      y: clamp(y, 20, G.bounds.h - 20),
+      type: 'item',
+      item: cloneItem(item),
+      t: rand(0, TAU),
+      life: 240,
+      noCollect,
+    });
+  }
+
+  function inventoryDropSpot() {
+    const p = G.player;
+    const tries = [
+      [p.angle, 36],
+      [p.angle + Math.PI / 2, 36],
+      [p.angle - Math.PI / 2, 36],
+      [p.angle + Math.PI, 36],
+      [p.angle, 0],
+    ];
+    for (const [a, r] of tries) {
+      const x = clamp(p.x + Math.cos(a) * r, 24, G.bounds.w - 24);
+      const y = clamp(p.y + Math.sin(a) * r, 24, G.bounds.h - 24);
+      if (!pointBlocked(x, y, 10, G.walls, G.obstacles)) return { x, y };
+    }
+    return { x: p.x, y: p.y };
+  }
+
+  function buildInventoryDom() {
+    if (!ui.inv) return;
+    const make = (el, side) => {
+      if (!el || el.children.length) return;
+      for (let i = 0; i < INV_SLOTS; i++) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'inv-slot';
+        b.tabIndex = -1;
+        b.dataset.side = side;
+        b.dataset.idx = String(i);
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', () => {
+          if (!S.invOpen) return;
+          invClickSlot(side, i);
+        });
+        b.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          if (!S.invOpen) return;
+          S.invCursor = { side, idx: i };
+          invDrop();
+        });
+        el.appendChild(b);
+      }
+    };
+    make(ui.invPlayerGrid, 'player');
+    make(ui.invChestGrid, 'chest');
+    // mouse selection follows actual pointer movement only: a parked cursor must not
+    // steal the initial controller selection when the overlay appears underneath it
+    ui.inv.addEventListener('pointermove', (e) => {
+      if (!S.invOpen) return;
+      const b = e.target && e.target.closest ? e.target.closest('.inv-slot') : null;
+      if (!b) return;
+      const side = b.dataset.side;
+      const idx = +b.dataset.idx;
+      if (!side || !Number.isFinite(idx)) return;
+      if (S.invCursor.side === side && S.invCursor.idx === idx) return;
+      S.invCursor = { side, idx };
+      renderInventory();
+    });
+    ui.inv.classList.add('hidden');
+  }
+
+  function invFeedback(text, ok = true) {
+    if (!ui.invToast) return;
+    ui.invToast.textContent = text;
+    ui.invToast.classList.toggle('bad', !ok);
+    ui.invToast.classList.add('show');
+    if (invToastTimer) clearTimeout(invToastTimer);
+    invToastTimer = setTimeout(() => {
+      invToastTimer = 0;
+      ui.invToast.classList.remove('show');
+    }, 1800);
+  }
+
+  function renderInventory() {
+    if (!S.invOpen || !S.invC || !G.player) return;
+    const c = S.invC;
+    const p = G.player;
+    ui.invChestName.textContent = c.label || 'CHEST';
+    const heldItem = S.invHeld ? invItemAt(S.invHeld.side, S.invHeld.idx) : null;
+
+    for (const side of ['player', 'chest']) {
+      const arr = invArray(side);
+      const grid = side === 'player' ? ui.invPlayerGrid : ui.invChestGrid;
+      for (let i = 0; i < INV_SLOTS; i++) {
+        const btn = grid.children[i];
+        if (!btn) continue;
+        const it = arr ? arr[i] : null;
+        const selected = S.invCursor.side === side && S.invCursor.idx === i;
+        const moving = S.invHeld && S.invHeld.side === side && S.invHeld.idx === i;
+        btn.className = 'inv-slot' + (it ? ' has-item' : '') + (selected ? ' selected' : '') + (moving ? ' moving' : '');
+        btn.style.removeProperty('--it');
+        if (it) {
+          btn.style.setProperty('--it', itemColor(it));
+          btn.innerHTML =
+            `<span class="it-glyph">${itemGlyph(it)}</span>` +
+            `<span class="it-name">${itemShort(it)}</span>` +
+            (it.qty > 1 ? `<span class="it-qty">×${it.qty}</span>` : '');
+          btn.setAttribute('aria-label', `${itemName(it)}${it.qty > 1 ? ' ×' + it.qty : ''} — ${itemDesc(it)}`);
+        } else {
+          btn.innerHTML = '<span class="it-empty"></span>';
+          btn.setAttribute('aria-label', `Empty ${side === 'player' ? 'backpack' : 'chest'} slot ${i + 1}`);
+        }
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      }
+    }
+
+    const usedP = p.inv.filter(Boolean).length;
+    const usedC = c.inv ? c.inv.filter(Boolean).length : 0;
+    ui.invPlayerCap.textContent = `${usedP} / ${INV_SLOTS}`;
+    ui.invChestCap.textContent = `${usedC} / ${INV_SLOTS}`;
+
+    let lo = `<span class="lo-hp${p.hp <= 25 ? ' low' : ''}">HP <b>${Math.ceil(p.hp)}</b>/${p.maxHp}</span>`;
+    for (const id of WEAPON_ORDER) {
+      if (!ownsWeapon(id)) continue;
+      const res = p.res[id] === Infinity ? '∞' : p.res[id];
+      lo += `<span class="lo-weapon${p.weapon === id ? ' on' : ''}">${WEAPONS[id].name} <b>${p.mag[id]}</b>/${res}</span>`;
+    }
+    ui.invLoadout.innerHTML = lo;
+    ui.invChestNote.textContent = usedC
+      ? 'LEAVE ITEMS AND REOPEN LATER — THE CHEST REMEMBERS'
+      : 'EMPTY — YOU CAN STORE ITEMS HERE';
+
+    if (heldItem) {
+      ui.invSub.innerHTML = `<strong>HOLDING ${itemName(heldItem)}${heldItem.qty > 1 ? ' ×' + heldItem.qty : ''}</strong> · MOVE CURSOR · ✕ PLACE / SWAP · △ CANCEL`;
+    } else {
+      ui.invSub.innerHTML = '<strong>GAME PAUSED</strong> · ✕ TAKE / USE / PLACE · △ MOVE · □ DROP · ○ SORT · OPTIONS CLOSE';
+    }
+
+    const cur = invItemAt(S.invCursor.side, S.invCursor.idx);
+    let detail;
+    if (heldItem) {
+      const atOrigin = S.invHeld.side === S.invCursor.side && S.invHeld.idx === S.invCursor.idx;
+      const target = !atOrigin && cur ? cur : null;
+      detail =
+        `<b>${itemName(heldItem)}${heldItem.qty > 1 ? ' ×' + heldItem.qty : ''}</b> — ` +
+        (target
+          ? `target: <em>${itemName(target)}${target.qty > 1 ? ' ×' + target.qty : ''}</em> · <span class="det-hint">✕ ${itemKey(target) === itemKey(heldItem) && stackMax(heldItem) > 1 ? 'STACK' : 'PLACE / SWAP'}</span>`
+          : '<span class="det-hint">✕ put back · move cursor then ✕ to place or swap · △ cancel · □ drop</span>') +
+        ` · ${itemDesc(heldItem)}`;
+    } else if (cur) {
+      const act = S.invCursor.side === 'chest' ? '✕ TAKE' : '✕ USE';
+      detail = `<b>${itemName(cur)}${cur.qty > 1 ? ' ×' + cur.qty : ''}</b> — ${itemDesc(cur)} <span class="det-hint">${act} · △ MOVE · □ DROP</span>`;
+    } else {
+      detail =
+        S.invCursor.side === 'chest'
+          ? '<span class="det-hint">EMPTY CHEST SLOT — △ pick up an item to move it, or leave items for later.</span>'
+          : '<span class="det-hint">EMPTY BACKPACK SLOT — △ move an item here; items you carry can be used with ✕.</span>';
+    }
+    ui.invDetail.innerHTML = detail;
+  }
+
+  function openInventory(c, first = false) {
+    if (!c || !G.player || !ui.inv) return;
+    const wasPlaying = G.mode === 'playing';
+    if (S.mapOpen) closeMap(true);
+    clearMenuFocus();
+    ensureContainerLoot(c);
+    S.invOpen = true;
+    S.invWasPlaying = wasPlaying;
+    S.invC = c;
+    S.invHeld = null;
+    S.inv = {
+      navDir: '',
+      nextAt: 0,
+      startHeld: false,
+      pauseHeld: false,
+      triHeld: false,
+      reloadHeld: false,
+      dashHeld: false,
+      weaponHeld: 0,
+    };
+    const firstChest = c.inv.findIndex(Boolean);
+    const firstPlayer = G.player.inv.findIndex(Boolean);
+    S.invCursor = firstChest >= 0 ? { side: 'chest', idx: firstChest } : { side: 'player', idx: firstPlayer >= 0 ? firstPlayer : 0 };
+    if (wasPlaying) G.mode = 'paused';
+    G.focus = null;
+    G.focusKey = null;
+    G.focusHold = 0;
+    hidePrompt();
+    ui.paused.classList.add('hidden');
+    ui.disc.classList.add('hidden');
+    if (invToastTimer) {
+      clearTimeout(invToastTimer);
+      invToastTimer = 0;
+    }
+    ui.invToast.classList.remove('show');
+    ui.invToast.textContent = '';
+    ui.inv.classList.remove('hidden');
+    renderInventory();
+    if (first) {
+      Audio2.pickup();
+      fx('pickup', 0.5);
+    } else {
+      Audio2.tone(420, 0.07, 0.09, 'sine', 1.1);
+      fx('pickup', 0.25);
+    }
+  }
+
+  function closeInventory(silent = false) {
+    if (!S.invOpen) return;
+    S.invOpen = false;
+    S.invC = null;
+    S.invHeld = null;
+    S.inv = null;
+    if (ui.inv) ui.inv.classList.add('hidden');
+    if (ui.invToast) ui.invToast.classList.remove('show');
+    if (invToastTimer) {
+      clearTimeout(invToastTimer);
+      invToastTimer = 0;
+    }
+    const wasPlaying = S.invWasPlaying;
+    S.invWasPlaying = false;
+    if (wasPlaying && G.mode === 'paused' && !G.disc) {
+      G.mode = 'playing';
+      if (G.player) G.player.invuln = Math.max(G.player.invuln, 0.6);
+      if (!silent) Audio2.tone(330, 0.1, 0.1, 'sine', 1.3);
+    }
+    updateHud();
+  }
+
+  // direct chest click / cross: move as much of the stack as the backpack can hold
+  function takeFromChest(idx) {
+    const c = S.invC;
+    const p = G.player;
+    if (!c || !c.inv) return;
+    const it = c.inv[idx];
+    if (!it) {
+      Audio2.empty();
+      return;
+    }
+    const res = addStackToInv(p.inv, it);
+    if (res.moved <= 0) {
+      invFeedback('BACKPACK FULL', false);
+      Audio2.empty();
+      return;
+    }
+    const label = itemName(it);
+    let msg = `TAKEN ${label}${res.moved > 1 ? ' ×' + res.moved : ''}`;
+    if (res.left <= 0) c.inv[idx] = null;
+    else {
+      it.qty = res.left;
+      msg += ` — ${res.left} LEFT`;
+    }
+    invFeedback(msg, true);
+    Audio2.pickup();
+    fx('pickup', 0.35);
+    renderInventory();
+  }
+
+  function usePlayerItem(idx) {
+    const p = G.player;
+    const it = p.inv[idx];
+    if (!it) {
+      Audio2.empty();
+      return;
+    }
+    let msg = '';
+    let consumed = false;
+    if (it.kind === 'weapon') {
+      const w = WEAPONS[it.id];
+      if (w) {
+        const had = ownsWeapon(it.id);
+        if (!had) {
+          p.mag[it.id] = w.mag;
+          p.res[it.id] = (p.res[it.id] || 0) + w.mag * 2;
+          msg = `${w.name} ACQUIRED — EQUIPPED`;
+        } else {
+          p.res[it.id] = (p.res[it.id] || 0) + w.mag * 2;
+          msg = `${w.name} +${w.mag * 2} RESERVE — EQUIPPED`;
+        }
+        switchWeapon(it.id);
+        consumed = true;
+      }
+    } else if (it.kind === 'med') {
+      if (p.hp >= p.maxHp) {
+        invFeedback('HP ALREADY FULL', false);
+        Audio2.empty();
+        return;
+      }
+      const heal = Math.min(35, p.maxHp - p.hp);
+      p.hp += heal;
+      msg = `+${Math.round(heal)} HP`;
+      consumed = true;
+    } else if (it.kind === 'food') {
+      if (p.hp < p.maxHp) {
+        const heal = Math.min(15, p.maxHp - p.hp);
+        p.hp += heal;
+        msg = `+${Math.round(heal)} HP`;
+      } else {
+        G.score += 20;
+        msg = 'FOOD +20 SCORE';
+      }
+      consumed = true;
+    } else if (it.kind === 'ammo') {
+      const owned = WEAPON_ORDER.filter((k) => k !== 'pistol' && ownsWeapon(k));
+      if (!owned.length) {
+        invFeedback('NO GUN — AMMO KEPT', false);
+        Audio2.empty();
+        return;
+      }
+      for (const k of owned) p.res[k] = (p.res[k] || 0) + WEAPONS[k].mag;
+      msg = `AMMO → +1 MAG (${owned.map((k) => WEAPONS[k].name).join(', ')})`;
+      consumed = true;
+    }
+    if (!consumed) {
+      Audio2.empty();
+      return;
+    }
+    it.qty -= 1;
+    if (it.qty <= 0) p.inv[idx] = null;
+    invFeedback(msg, true);
+    Audio2.pickup();
+    fx('pickup', 0.3);
+    renderInventory();
+  }
+
+  function invCross() {
+    if (S.invHeld) {
+      placeHeld(S.invCursor.side, S.invCursor.idx);
+      return;
+    }
+    if (S.invCursor.side === 'chest') takeFromChest(S.invCursor.idx);
+    else usePlayerItem(S.invCursor.idx);
+  }
+
+  function invTriangle() {
+    if (!S.invOpen) return;
+    if (S.invHeld) {
+      S.invHeld = null;
+      invFeedback('MOVE CANCELLED', true);
+      Audio2.tone(240, 0.05, 0.07, 'sine', 0.9);
+      renderInventory();
+      return;
+    }
+    const it = invItemAt(S.invCursor.side, S.invCursor.idx);
+    if (!it) {
+      Audio2.empty();
+      return;
+    }
+    S.invHeld = { side: S.invCursor.side, idx: S.invCursor.idx };
+    invFeedback(`HOLDING ${itemName(it)} — MOVE CURSOR, ✕ PLACE / SWAP, △ CANCEL`, true);
+    Audio2.tone(420, 0.05, 0.07, 'sine', 1.1);
+    renderInventory();
+  }
+
+  function placeHeld(side, dstIdx) {
+    const h = S.invHeld;
+    if (!h) return;
+    const srcArr = invArray(h.side);
+    const dstArr = invArray(side);
+    const srcItem = srcArr ? srcArr[h.idx] : null;
+    S.invHeld = null;
+    if (!srcItem || !dstArr) {
+      renderInventory();
+      return;
+    }
+    if (h.side === side && h.idx === dstIdx) {
+      invFeedback('ITEM RETURNED', true);
+      Audio2.tone(320, 0.04, 0.05, 'sine', 0.9);
+      renderInventory();
+      return;
+    }
+    const dstItem = dstArr[dstIdx];
+    let msg;
+    if (!dstItem) {
+      dstArr[dstIdx] = srcItem;
+      srcArr[h.idx] = null;
+      msg = `MOVED ${itemName(srcItem)}`;
+    } else if (itemKey(dstItem) === itemKey(srcItem) && stackMax(srcItem) > 1) {
+      const room = stackMax(dstItem) - dstItem.qty;
+      if (room > 0) {
+        const moved = Math.min(room, srcItem.qty);
+        dstItem.qty += moved;
+        srcItem.qty -= moved;
+        if (srcItem.qty <= 0) srcArr[h.idx] = null;
+        msg = `STACKED ${itemName(srcItem)}${moved > 1 ? ' ×' + moved : ''}${srcItem.qty > 0 ? ' — ' + srcItem.qty + ' LEFT' : ''}`;
+      } else {
+        msg = 'STACK ALREADY FULL';
+      }
+    } else {
+      dstArr[dstIdx] = srcItem;
+      srcArr[h.idx] = dstItem;
+      msg = `SWAPPED ${itemName(dstItem)} ↔ ${itemName(srcItem)}`;
+    }
+    invFeedback(msg, true);
+    Audio2.tone(380, 0.05, 0.07, 'sine', 1.15);
+    fx('pickup', 0.2);
+    renderInventory();
+  }
+
+  function invSort() {
+    if (!S.invOpen) return;
+    if (S.invHeld) S.invHeld = null;
+    const side = S.invCursor.side;
+    const arr = invArray(side);
+    if (!arr) return;
+    sortInventory(arr);
+    invFeedback(`SORTED ${side === 'player' ? 'BACKPACK' : 'CHEST'}`, true);
+    Audio2.tone(500, 0.06, 0.08, 'square', 1.1);
+    fx('pickup', 0.18);
+    renderInventory();
+  }
+
+  function invDrop() {
+    if (!S.invOpen) return;
+    let side = S.invCursor.side;
+    let idx = S.invCursor.idx;
+    if (S.invHeld) {
+      side = S.invHeld.side;
+      idx = S.invHeld.idx;
+      S.invHeld = null;
+    }
+    const arr = invArray(side);
+    const it = arr ? arr[idx] : null;
+    if (!it) {
+      invFeedback('NOTHING TO DROP', false);
+      Audio2.empty();
+      return;
+    }
+    arr[idx] = null;
+    const spot = inventoryDropSpot();
+    dropInventoryItem(spot.x, spot.y, it, true);
+    invFeedback(`DROPPED ${itemName(it)}${it.qty > 1 ? ' ×' + it.qty : ''} — WALK AWAY AND RETURN TO PICK UP`, true);
+    Audio2.tone(190, 0.07, 0.09, 'triangle', 0.9);
+    fx('pickup', 0.25);
+    renderInventory();
+  }
+
+  function invSwitchPanel() {
+    if (!S.invOpen) return;
+    S.invCursor.side = S.invCursor.side === 'player' ? 'chest' : 'player';
+    Audio2.tone(S.invCursor.side === 'chest' ? 520 : 430, 0.04, 0.05, 'sine', 1.05);
+    renderInventory();
+  }
+
+  function moveInvCursor(dx, dy) {
+    if (!S.invCursor) return;
+    let side = S.invCursor.side;
+    let idx = clamp(S.invCursor.idx | 0, 0, INV_SLOTS - 1);
+    let row = Math.floor(idx / INV_COLS);
+    let col = idx % INV_COLS;
+    if (dx) {
+      let gcol = (side === 'chest' ? INV_COLS : 0) + col + dx;
+      gcol = ((gcol % (INV_COLS * 2)) + INV_COLS * 2) % (INV_COLS * 2);
+      side = gcol < INV_COLS ? 'player' : 'chest';
+      col = gcol % INV_COLS;
+    } else if (dy) {
+      row = ((row + dy) % INV_ROWS + INV_ROWS) % INV_ROWS;
+    }
+    S.invCursor = { side, idx: row * INV_COLS + col };
+    Audio2.tone(560, 0.018, 0.025, 'sine', 0.55);
+    renderInventory();
+  }
+
+  function invClickSlot(side, idx) {
+    if (!S.invOpen) return;
+    S.invCursor = { side, idx };
+    if (S.invHeld) {
+      placeHeld(side, idx);
+      return;
+    }
+    const it = invItemAt(side, idx);
+    if (!it) {
+      Audio2.empty();
+      renderInventory();
+      return;
+    }
+    if (side === 'chest') takeFromChest(idx);
+    else usePlayerItem(idx);
+  }
+
+  function updateInventory(dt, input) {
+    if (!S.invOpen) return;
+    const lat = S.inv;
+    if (!lat) return;
+    const now = performance.now();
+    const sNow = !!input.start;
+    const pNow = !!input.pause;
+    const triNow = !!input.tri;
+    const relNow = !!input.reload;
+    const dashNow = !!input.dash;
+    const wNow = input.weapon | 0;
+
+    if (pNow && !lat.pauseHeld) {
+      lat.pauseHeld = pNow;
+      closeInventory();
+      return;
+    }
+    lat.pauseHeld = pNow;
+
+    // move cursor: D-pad, left stick or keyboard directions; hold to repeat
+    let dx = 0;
+    let dy = 0;
+    if (Math.abs(input.mx) > 0.45 || Math.abs(input.my) > 0.45) {
+      if (Math.abs(input.mx) >= Math.abs(input.my)) dx = Math.sign(input.mx);
+      else dy = Math.sign(input.my);
+    }
+    const dir = dx ? `x${dx}` : dy ? `y${dy}` : '';
+    if (dir) {
+      if (dir !== lat.navDir) {
+        lat.navDir = dir;
+        lat.nextAt = now + 310;
+        moveInvCursor(dx, dy);
+      } else if (now >= lat.nextAt) {
+        lat.nextAt = now + 105;
+        moveInvCursor(dx, dy);
+      }
+    } else {
+      lat.navDir = '';
+      lat.nextAt = 0;
+    }
+
+    if (sNow && !lat.startHeld) invCross();
+    lat.startHeld = sNow;
+    if (triNow && !lat.triHeld) invTriangle();
+    lat.triHeld = triNow;
+    if (relNow && !lat.reloadHeld) invDrop();
+    lat.reloadHeld = relNow;
+    if (dashNow && !lat.dashHeld) invSort();
+    lat.dashHeld = dashNow;
+    if (wNow && !lat.weaponHeld) invSwitchPanel();
+    lat.weaponHeld = wNow;
   }
 
   function searchContainer(c) {
-    if (c.searched) return;
-    c.searched = true;
-    const garage = G.scene.kind === 'interior' && G.scene.b.type === 'garage';
-    const r = Math.random();
-    let what = 'nothing';
-    if (garage) {
-      if (r < 0.42) what = giveAmmo(true);
-      else if (r < 0.58) what = grantWeapon(pick(['smg', 'shotgun', 'rifle']));
-      else if (r < 0.82) {
-        giveFood();
-        what = 'food';
-      }
-    } else {
-      if (r < 0.55) {
-        giveFood();
-        what = 'food';
-      } else if (r < 0.72) what = giveAmmo(false);
-      else if (r < 0.75) what = grantWeapon(pick(['smg', 'shotgun', 'rifle']));
+    if (!c || S.busy || S.invOpen) return;
+    if (G.mode !== 'playing' || !G.player) return;
+    if (c.searched && c.inv && !containerHasItems(c)) return;
+    const first = !c.searched;
+    ensureContainerLoot(c);
+    if (first) {
+      c.searched = true;
+      G.score += 5;
     }
-    if (what === 'nothing') floatText(c.x + c.w / 2, c.y - 8, 'EMPTY', '#b8bfae', 12);
-    Audio2.pickup();
-    fx('pickup', 0.5);
-    G.score += 5;
+    openInventory(c, first);
   }
 
   // ---- interaction focus (F / R3, hold)
@@ -2673,10 +3364,18 @@
     }
 
     for (const c of G.containers) {
-      if (c.searched) continue;
+      if (c.searched && !containerHasItems(c)) continue;
       const d = Math.hypot(p.x - (c.x + c.w / 2), p.y - (c.y + c.h / 2));
       if (d < 78 && (!G.focus || d < G.focus.d)) {
-        G.focus = { kind: 'loot', c, d, label: `SEARCH ${c.label}`, hold: 0.45, key: `loot:${c.x}:${c.y}` };
+        const reopen = c.searched;
+        G.focus = {
+          kind: 'loot',
+          c,
+          d,
+          label: `${reopen ? 'OPEN' : 'SEARCH'} ${c.label}`,
+          hold: reopen ? 0.3 : 0.45,
+          key: `loot:${c.x}:${c.y}`,
+        };
       }
     }
 
@@ -2724,6 +3423,7 @@
   }
 
   function openMap() {
+    if (S.invOpen) closeInventory(true);
     if (S.mapOpen || S.busy || G.mode === 'dead') return;
     if (!G.player || !G.map) return;
     if (S.screen !== 'home' && S.screen !== 'ready' && S.screen !== 'play') return;
@@ -3356,6 +4056,8 @@
     const input = readInput();
     Audio2.setMood(computeMood());
 
+    // touchpad/map while a chest is open: put the chest away and open the map in one tap
+    if (input.map && S.invOpen) closeInventory();
     // map overlay works from home, pause and play; it captures all input while open
     if (input.map && !S.busy && (S.screen === 'home' || S.screen === 'ready' || S.screen === 'play') && G.mode !== 'dead') {
       toggleMap();
@@ -3365,6 +4067,13 @@
       // keep confirm/back latches in sync so a held button that closed the map does not
       // immediately trigger the menu underneath (e.g. Options closing the map from pause
       // and resuming in the same press)
+      menuNav.startHeld = !!input.start;
+      menuNav.pauseHeld = !!input.pause;
+      return;
+    }
+
+    if (S.invOpen) {
+      updateInventory(dt, input);
       menuNav.startHeld = !!input.start;
       menuNav.pauseHeld = !!input.pause;
       return;
@@ -3441,7 +4150,7 @@
       floatText(p.x, p.y - 32, p.crouch ? 'CROUCH' : 'STAND', '#9fe9ff', 11);
     }
 
-    if (input.weapon > 0) cycleWeapon(1);
+    if (input.weapon > 0 || input.tri) cycleWeapon(1);
     else if (input.weapon < 0) cycleWeapon(-1);
 
     // ---- movement (crouching is slower and much quieter)
@@ -3561,6 +4270,11 @@
           G.focusKey = null;
           S.interactLatch = true;
           executeFocus();
+          if (S.invOpen) {
+            // searching opens the dual-inventory overlay: freeze the world this frame
+            updateHud();
+            return;
+          }
         }
       } else {
         G.focusHold = 0;
@@ -3968,6 +4682,35 @@
       pk.t += dt * 3;
       pk.life -= dt;
       const d = Math.hypot(p.x - pk.x, p.y - pk.y);
+      if (pk.type === 'item') {
+        // dropped inventory items stay put until you step well away; then they behave
+        // like normal pickups and come back into the backpack when you return
+        if (pk.noCollect && d > 120) pk.noCollect = false;
+        if (!pk.noCollect) {
+          if (d < 90) {
+            const s = (1 - d / 90) * 420 * dt;
+            pk.x += ((p.x - pk.x) / (d || 1)) * s;
+            pk.y += ((p.y - pk.y) / (d || 1)) * s;
+          }
+          if (d < 28 && pk.item) {
+            const res = addStackToInv(p.inv, pk.item);
+            if (res.moved > 0) {
+              const label = itemName(pk.item);
+              if (res.left <= 0) G.pickups.splice(i, 1);
+              else pk.item.qty = res.left;
+              floatText(p.x, p.y - 28, `+${label}${res.moved > 1 ? ' ×' + res.moved : ''}`, itemColor(pk.item), 12);
+              Audio2.pickup();
+              fx('pickup', 0.4);
+              continue;
+            } else if (!pk.hintT || G.time - pk.hintT > 1.6) {
+              pk.hintT = G.time;
+              floatText(p.x, p.y - 28, 'BACKPACK FULL', '#ffc24a', 11);
+            }
+          }
+        }
+        if (pk.life <= 0) G.pickups.splice(i, 1);
+        continue;
+      }
       if (d < 90) {
         const s = (1 - d / 90) * 420 * dt;
         pk.x += ((p.x - pk.x) / (d || 1)) * s;
@@ -4626,7 +5369,8 @@
     for (const c of G.containers) {
       if (c.x + c.w < view.x0 || c.x > view.x1 || c.y + c.h < view.y0 || c.y > view.y1) continue;
       const hot = G.focus && G.focus.kind === 'loot' && G.focus.c === c;
-      ctx.fillStyle = c.searched
+      const spent = c.searched && !containerHasItems(c);
+      ctx.fillStyle = spent
         ? '#1d1a16'
         : c.type === 'fridge'
           ? '#4b5458'
@@ -4636,7 +5380,13 @@
               ? '#3d3a36'
               : '#5a4229';
       ctx.fillRect(c.x, c.y, c.w, c.h);
-      ctx.strokeStyle = hot ? 'rgba(214,255,166,0.95)' : c.searched ? 'rgba(120,110,90,0.25)' : 'rgba(220,190,130,0.5)';
+      ctx.strokeStyle = hot
+        ? 'rgba(214,255,166,0.95)'
+        : spent
+          ? 'rgba(120,110,90,0.25)'
+          : c.searched
+            ? 'rgba(255,179,71,0.42)'
+            : 'rgba(220,190,130,0.5)';
       ctx.lineWidth = hot ? 3 : 2;
       ctx.strokeRect(c.x + 1, c.y + 1, c.w - 2, c.h - 2);
       // drawer / door seam
@@ -4651,7 +5401,7 @@
         ctx.lineTo(c.x + c.w * 0.5, c.y + c.h - 8);
       }
       ctx.stroke();
-      if (c.searched) {
+      if (spent) {
         ctx.strokeStyle = 'rgba(200,190,160,0.25)';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -5234,8 +5984,9 @@
     for (const pk of G.pickups) {
       if (pk.x < view.x0 || pk.x > view.x1 || pk.y < view.y0 || pk.y > view.y1) continue;
       const bob = Math.sin(pk.t) * 3;
+      const isItem = pk.type === 'item' && pk.item;
       const colors = { ammo: '#ffe08a', med: '#7dff8a', smg: '#9fe9ff', shotgun: '#ffb27a', rifle: '#bff6ff' };
-      const c = colors[pk.type] || '#fff';
+      const c = isItem ? itemColor(pk.item) : colors[pk.type] || '#fff';
       ctx.save();
       ctx.translate(pk.x, pk.y + bob);
       ctx.globalAlpha = pk.life < 4 ? 0.35 + 0.65 * Math.abs(Math.sin(pk.life * 6)) : 1;
@@ -5252,7 +6003,12 @@
       ctx.shadowBlur = 0;
 
       ctx.fillStyle = c;
-      if (pk.type === 'med') {
+      if (isItem) {
+        ctx.font = pk.item.kind === 'weapon' ? '800 9px ui-monospace, monospace' : '800 15px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(itemGlyph(pk.item), 0, 1);
+      } else if (pk.type === 'med') {
         ctx.fillRect(-8, -2.5, 16, 5);
         ctx.fillRect(-2.5, -8, 5, 16);
       } else if (pk.type === 'ammo') {
@@ -5571,6 +6327,7 @@
   }
 
   // ------------------------------------------------------------------ boot
+  buildInventoryDom();
   resetRun();
   updateLinkBadge();
   updateHud();
@@ -5582,6 +6339,7 @@
   ui.dead.classList.add('hidden');
   ui.hud.classList.add('hidden');
   ui.map.classList.add('hidden');
+  ui.inv.classList.add('hidden');
   S.mapOpen = false;
   S.busy = false;
   ui.fade.classList.remove('on');
@@ -5625,6 +6383,7 @@
     enterBuilding: (b) => enterBuilding(b || G.buildings[0]),
     leaveBuilding,
     searchContainer,
+    closeInventory,
     takedown,
     die,
     focus: computeFocus,

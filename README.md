@@ -73,18 +73,46 @@ The pad unlocks only once the server accepts the code (and asks again after a re
 | **R2** | Fire (hold) |
 | **L2** / ○ | Dash (brief invulnerability) |
 | □ | Reload |
-| **L1** / **R1**, △ | Previous / next weapon you own |
-| ✕ | Confirm in menus · start · restart · resume |
-| Options ≡ | Pause / resume · back out of a menu |
-| Create ⧉ | Toggle haptics (remembered on the phone) |
-| PS | Fullscreen toggle |
+| **L1** / **R1**, △ | Previous / next weapon you own (in a chest: switch bag / pick up & move items) |
+| ✕ | Confirm in menus · start · restart · resume (in a chest: take, use, place or swap) |
+| Options ≡ | Pause / resume · back out of a menu (in a chest: close the overlay) |
 | Touchpad | Live mirror of HP, ammo, wave, score, an amber `×N COMBO` badge (from ×2) and a red pulse on the frame at ≤25 HP — tap it to open/close the map |
 | **R3** (press the right stick without dragging) | Interact — hold to enter/leave a building, search a container, silent takedown |
 | **L3** (press the left stick without dragging) | Toggle crouch (quiet walking); the L3 badge lights while crouched |
 | Touchpad tap | Open / close the map |
 
+Haptics are always on for devices that support `navigator.vibrate`. The pad has no extra
+Create/PS/haptics buttons.
+
 While the map is open the phone drives the crosshair: left stick moves the `+`, **✕** places the
 waypoint, **□** removes it, **Options** closes the map (and resumes if you opened it mid-run).
+
+### Searching a container (dual inventory)
+
+Hold interact at a fridge, drawer, shelf, cabinet or workbench to pause the run and open two
+12-slot grids side by side: your **BACKPACK** and the **CHEST** you are searching. First open marks
+the container searched and gives +5 score; reopen it while items remain to take or leave things.
+
+| Button | Action in the BACKPACK / CHEST overlay |
+|---|---|
+| D-pad / left stick | Move the cursor across both grids (wraps) |
+| **L1** / **R1** | Switch between BACKPACK and CHEST |
+| **✕** | On a chest slot: take as much of the stack as fits (arms weapons, merges stacks). On a backpack slot: use it. While holding an item: place it, merge stacks or swap with the slot |
+| **△** | Pick up / hold the selected item to rearrange it; press again to cancel the hold |
+| **□** | Drop the selected (or held) item on the ground near you |
+| **○** | Sort the active panel (weapons → ammo → med → food, merging stacks) |
+| Options | Close the overlay and resume with a short invulnerability grace |
+
+Items in the backpack:
+- **Weapon crate** — unlocks that SMG, shotgun or rifle and equips it with reserve ammo; if you
+  already own it, adds reserve ammo instead.
+- **Ammo box** — uses one box to add a full magazine to every owned non-pistol gun (requires a gun).
+- **Medkit** — restores 35 HP.
+- **Food** — restores 15 HP, or gives +20 score when HP is already full.
+
+Dropped items become ground pickups but will not snap back to you immediately: step more than
+120 px away to arm them, then return to collect them into the backpack. If the backpack is full,
+taking or collecting shows `BACKPACK FULL` and leaves the item where it is.
 
 ### Menu navigation (controller, gamepad or keyboard)
 
@@ -94,26 +122,33 @@ highlighted option (or the screen's default — PLAY, CONTINUE, START, RESUME, T
 nothing is highlighted). **Options / Esc** goes back (or resumes from pause with nothing selected).
 In Settings, left/right adjusts the volume slider and toggles switches; up/down moves between rows.
 
-The top strip shows link state, room code, round-trip latency and haptics state.
+The top strip shows link state, room code and round-trip latency.
 
 ### Keyboard & mouse (on the game screen)
 
 Enter keyboard mode with **PLAY WITH KEYBOARD** under the QR on the pairing screen, then press
 Enter or click START. WASD / arrow keys move (and navigate menus) · mouse aim · click fire ·
-R reload · Space dash · Tab / 1–4 weapon · **F** (or E) hold interact · **C** crouch · **M** map ·
-P or Esc pause / back · Enter confirm / start · Q show/hide QR.
+R reload · Space dash · Tab / 1–4 weapon · **T** next weapon (Triangle) · **F** (or E) hold interact ·
+**C** crouch · **M** map · P or Esc pause / back · Enter confirm / start · Q show/hide QR.
 In keyboard mode the game never asks for a pairing code and the controller-disconnect pause does not
 apply.
+
+With a container open (BACKPACK + CHEST): arrow keys / WASD move the cursor · **Tab / Shift+Tab**
+switch bags · **Enter / Space** take, use, place or swap · **T** pick up / cancel a held item ·
+**R** drop · **Shift** sorts the active bag · **Esc / P** closes. You can also **click a chest slot
+to take it** and click a backpack slot to use it with the mouse; while holding an item, click a
+slot to place or swap, and right-click a slot to drop it. Space does not dash while the overlay is open.
 
 With the map open: WASD / arrow keys (or the left stick / D-pad) move the `+`, **Enter / F / click**
 places the waypoint, **R** (or `REMOVE WAYPOINT`) removes it, **Esc / M** closes the map.
 
 ### Physical gamepad (standard mapping)
 
-Left stick or D-pad move · right stick aim · R2 fire · □ reload · ○ / L2 dash · L1 / R1 weapon ·
+Left stick or D-pad move · right stick aim · R2 fire · □ reload · ○ / L2 dash · L1 / R1 / △ weapon ·
 ✕ confirm / start · Options pause / back · R3 interact (hold) · L3 crouch · touchpad click map.
 Menus: D-pad / left stick + ✕, Options back. In the map: left stick / D-pad crosshair, ✕ place,
-□ remove, Options close.
+□ remove, Options close. In a container: D-pad / left stick cursor, L1 / R1 switch bag, ✕ take/use/
+place, △ hold item, □ drop, ○ sort, Options close.
 
 ## Gameplay
 
@@ -169,8 +204,13 @@ Menus: D-pad / left stick + ✕, Options back. In the map: left stick / D-pad cr
   if chained, no noise).
 - **Clear a house**: kill all its zombies to mark it `CLEARED` (+75 score) and drop a medkit.
 - **Search containers**: fridges, drawers, shelves, cabinets and workbenches (hold interact ~0.45 s).
-  Houses/stores give food (+15 HP, or +20 score if full), ammo if you own a gun, and rarely a weapon;
-  garages are the place for ammo, guns and extra magazines. Every search gives +5 score.
+  The screen pauses into the dual **BACKPACK / CHEST** overlay: take stacks from the chest, use
+  medkits/food/ammo/weapon crates from your backpack, rearrange by holding items with Triangle,
+  swap or stack, sort the active bag, drop items to the floor, and close with Options. The first
+  search marks the container and gives +5 score; leave items inside and reopen it later. Loot rolls
+  food, ammo boxes, medkits, and rarer weapon crates (garages favour ammo and weapons; houses/stores
+  favour food and medkits). Dropped items sit on the ground until you walk more than 120 px away
+  and return, then they are collected back into the backpack if there is room.
 - **Map overlay** (`M`, phone touchpad tap, gamepad touchpad, or the `OPEN MAP` buttons on
   the home and pause screens): shows explored cells, the always-known street grid and plaza, discovered
   buildings with door dots, your position and an `+` crosshair. Move the crosshair and confirm to drop a **waypoint**.

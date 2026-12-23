@@ -1,10 +1,10 @@
 /* ZWORLDF — DualSense-style phone controller
- * Left stick / D-pad = move (and navigate menus), right stick = aim (push far to fire),
+ * Left stick / D-pad = move (and navigate menus / inventory), right stick = aim (push far to fire),
  * R2 = fire, L2 / ○ = dash, □ = reload, L1 / R1 / △ = cycle weapon, ✕ = start / confirm,
- * Options = pause / back, Create = haptics, PS = fullscreen.
- * Survival on the classic layout: hold the right stick press (R3) = interact (doors,
- * containers, takedowns), click the left stick (L3) = crouch toggle,
- * tap the touchpad = map (place / remove waypoints).
+ * Options = pause / back. No extra buttons.
+ * Survival: hold the right stick press (R3) = interact (doors, containers, takedowns),
+ * click the left stick (L3) = crouch toggle, tap the touchpad = map (place / remove waypoints).
+ * With a container open: ✕ take/use/place, △ move an item, □ drop, ○ sort, L1/R1 switch bags.
  * Input is streamed at display refresh rate over WebSocket.
  */
 (() => {
@@ -19,7 +19,6 @@
     linkText: $('link-text'),
     latency: $('latency'),
     room: $('room'),
-    hapticTag: $('haptic-tag'),
 
     hpFill: $('hp-fill'),
     hp: $('s-hp'),
@@ -46,8 +45,6 @@
     btnCir: $('btnCir'),
     btnCro: $('btnCro'),
     btnSqr: $('btnSqr'),
-    btnCreate: $('btnCreate'),
-    btnPs: $('btnPs'),
     btnOptions: $('btnOptions'),
 
     touchpad: $('touchpad'),
@@ -83,6 +80,7 @@
     dash: false,
     start: false,
     weapon: 0, // -1 previous, +1 next
+    tri: false, // edge: triangle (swap weapon in play, move item in inventory)
     pause: false,
     interact: false, // held (F / R3): enter doors, search containers, takedown
     crouch: false, // edge: toggle crouch
@@ -103,18 +101,6 @@
   let locked = false;
   let entered = '';
   let lastCode = '';
-  let haptics = true;
-  try {
-    haptics = localStorage.getItem('zworldf.haptics') !== '0';
-  } catch {
-    /* private mode */
-  }
-
-  function renderHaptics() {
-    el.hapticTag.textContent = haptics ? 'HAPTICS ON' : 'HAPTICS OFF';
-    el.hapticTag.classList.toggle('off', !haptics);
-  }
-  renderHaptics();
 
   // ------------------------------------------------------------ socket
 
@@ -264,7 +250,7 @@
   // ------------------------------------------------------------ haptics
 
   function buzz(kind, power) {
-    if (!haptics || !navigator.vibrate) return;
+    if (!navigator.vibrate) return;
     const p = typeof power === 'number' ? Math.min(1, Math.max(0.15, power)) : 0.5;
     if (kind === 'hit') navigator.vibrate([18, 22, 34]);
     else if (kind === 'shot') navigator.vibrate(Math.round(6 + p * 8));
@@ -274,7 +260,7 @@
   }
 
   function tap(power) {
-    if (haptics && navigator.vibrate) navigator.vibrate(power || 8);
+    if (navigator.vibrate) navigator.vibrate(power || 8);
   }
 
   // ------------------------------------------------------------ buttons
@@ -324,7 +310,7 @@
 
   // face buttons
   hold(el.btnTri, () => {
-    input.weapon = 1;
+    input.tri = true;
     tap(7);
   });
   hold(el.btnCir, () => {
@@ -351,23 +337,10 @@
     });
   });
 
-  // centre buttons
+  // centre button (Options): pause / back
   hold(el.btnOptions, () => {
     input.pause = true;
     tap(10);
-  });
-  hold(el.btnCreate, () => {
-    haptics = !haptics;
-    try {
-      localStorage.setItem('zworldf.haptics', haptics ? '1' : '0');
-    } catch {
-      /* ignore */
-    }
-    renderHaptics();
-    tap(15);
-  });
-  hold(el.btnPs, () => {
-    toggleFullscreen();
   });
 
   // tapping the touchpad mirror opens the map (classic DualSense touchpad click)
@@ -581,6 +554,7 @@
       input.start = false;
       input.pause = false;
       input.weapon = 0;
+      input.tri = false;
       input.interact = false;
       input.crouch = false;
       input.map = false;
@@ -613,6 +587,7 @@
       d: input.dash ? 1 : 0,
       s: input.start ? 1 : 0,
       w: input.weapon,
+      tr: input.tri ? 1 : 0,
       p: input.pause ? 1 : 0,
       i: input.interact ? 1 : 0,
       c: input.crouch ? 1 : 0,
@@ -623,6 +598,7 @@
     input.dash = false;
     input.start = false;
     input.weapon = 0;
+    input.tri = false;
     input.pause = false;
     input.crouch = false;
     input.map = false;
@@ -758,6 +734,7 @@
       input.ay = 0;
       stickFire = false;
       r2Fire = false;
+      input.tri = false;
       input.interact = false;
       dpad.up = dpad.down = dpad.left = dpad.right = false;
       document.querySelectorAll('.pressed, .clicked, .active, .tap').forEach((n) => n.classList.remove('pressed', 'clicked', 'active', 'tap'));

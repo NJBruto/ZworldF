@@ -3,17 +3,73 @@
 Working memory for this project. **Update this file whenever something important changes**
 (new feature, protocol change, port/URL change, bug fixed, pending work).
 
-_Last updated: 2026-12-21 (round 3) — city roads/plaza/streetlamps/parked-wreck cars; combo chain
-scoring + HUD badge, kill hit-stop, shell casings, muzzle bloom, directional hurt arc, low-HP red
-vignette + heartbeat; adaptive procedural WebAudio score with Settings MUSIC toggle; FIELD GUIDE
-overlay (`#help` / `#home-help`); pause run summary; phone touchpad combo badge + low-HP red pulse;
-bullets now sub-step adaptively so fast rounds cannot tunnel small zombies at low FPS. Harnesses:
-`new.js` 29 checks incl. V2 coverage, `final.js` 17 checks. Verified: `new.js` 29/29 ×2, `final.js` 17/17, audio scheduler live (ctx running, bus gain tracks mood/mute), 0 console/page errors; also checked 1024×600 layout (home/help/settings fit, field guide scrolls)._
+_Last updated: 2026-12-23 (round 4) — dual-inventory container searching (12-slot BACKPACK + 12-slot CHEST overlay, pad D-pad/L1/R1/✕/△/□/○/Options + mouse click-to-take/use + keyboard controls); loot now rolls into container inventory (food, medkits, ammo, weapon crates) with stacking, sorting, moving/swapping, dropping to ground pickups and reopening searched chests while items remain; phone controller cleaned up to classic pad only (removed Create haptics, PS fullscreen and topbar haptic tag; Options is the only centre button, haptics always enabled); phone Triangle sends dedicated `tr` field (no longer reuses `w`). Harnesses: `new.js` 35 checks incl. 5 phone/mouse inventory checks and removed-button layout check, `final.js` 18 checks incl. F-open dual inventory and map-from-inventory. Verified: `new.js` 35/35, `final.js` 18/18, `node --check` clean, 0 console/page errors; screenshots `/tmp/opencode/inv-*.png`, `/tmp/opencode/new-inventory-*.png`, `/tmp/opencode/controller-after.png` (1024×600 overlay fits without scroll)._
 
 _Superseded notes below refer to the phone `F/C/M` buttons / `#extra-row` and `phone-features.js` /
 `disconnect.js` — those buttons are gone; the harness now lives in `/home/njbruto/.cache/zworldf-harness/`
 and the old `features.js` / `phone-features.js` / `disconnect.js` scripts were replaced by `final.js`
-(17 checks) + `new.js` (19 checks)._
+(18 checks) + `new.js` (35 checks). Earlier round 3 noted Create/PS pad extras; round 4 removed those too._
+
+---
+
+## Round 4 — dual-inventory search + controller cleanup (active design)
+
+- **Phone pad**: only real DualSense controls remain. Removed `#btnCreate` (haptics toggle),
+  `#btnPs` (fullscreen), `#haptic-tag` and their JS/CSS; `#btnOptions` is the sole centre-row button.
+  Haptics have no user switch (always fire on supported phones). `controller.js` keeps `tri` as a
+  one-shot edge in `input`, sends payload field `tr: 1` (the game reads `msg.tr` — `msg.t` is the
+  message type), resets it in the send loop and on unverified/visibility reset. L3/R3 stick clicks,
+  touchpad mirror/tap map, pairing, fullscreen-on-gate, wake lock and all existing haptics stay.
+- **Item model** (`G.player.inv`, container `c.inv`): 12 slots each (`INV_SLOTS=12`, 4 columns ×
+  3 rows). Item objects `{kind, qty, id?}`: `weapon` (crate, id smg/shotgun/rifle, stack max 1,
+  unlock/equip or +2 mags reserve; auto-ammo on first unlock), `ammo` (stack max 5; use adds one mag
+  to each owned non-pistol gun, requires a gun), `med` (stack max 5; use heals 35), `food` (stack
+  max 5; use heals 15 or +20 score at full HP). Player starts with one medkit (slot 0). Weapon crates
+  also include rifle/shotgun/smg from random container loot.
+- **Container loot lazily generated** in `ensureContainerLoot(c)` on first open into `c.inv` (no
+  immediate heal/ammo/weapon grant anymore). Garage odds: ammo ×2 (<.40), weapon (<.55), food 1–2
+  (<.82), medkit (<.90), else empty. Other buildings: food 1–2 (<.50), ammo (<.68), weapon (<.72),
+  medkit (<.82), else empty. First `searchContainer(c)` marks `c.searched`, adds +5 score, opens the
+  overlay. Searched containers with items remain focusable (`OPEN <label>` prompt, shorter 0.3 s
+  hold); only fully emptied searched containers are skipped and draw an X. `G.focus.key` now
+  includes container coords, focus labels update to OPEN/SEARCH.
+- **Overlay/state**: `#inv` in `index.html` (24 buttons built by `buildInventoryDom`), CSS in
+  `style.css`; state on `S`: `invOpen`, `invWasPlaying`, `invC`, `invCursor {side,idx}`, `invHeld`,
+  `inv` latches/nav-repeat. Opening pauses gameplay (`G.mode='paused'`), clears focus/prompt, hides
+  pause/disc overlays, shows BACKPACK and CHEST grids, loadout strip (HP + owned weapons/mag/res),
+  chest cap/note, detail line, toast. Closing resumes only if it paused a playing run and grants
+  `invuln = max(invuln, 0.6)`. `S.inv` latches edge actions (✕, △, □, ○, L1/R1, Options) and D-pad /
+  left-stick / keyboard navigation with 310 ms initial repeat then 105 ms.
+- **Controls in overlay**: D-pad/stick/arrows (8-column row across both panels, wraps; up/down wraps
+  3 rows) moves cursor; L1/R1 toggles panel; ✕ = take from chest / use backpack item / place or swap
+  held; △ = hold selected item or cancel hold; □ = drop selected or held item to ground; ○ = sort
+  active panel by weapon → ammo → med → food merging stacks; Options closes. Mouse click chest slot =
+  take, click backpack slot = use, click with held = place/swap; right-click = drop; selection follows
+  real pointermove only (no pointerenter, so a parked TV mouse cannot steal the initial controller
+  selection). Keyboard: arrows/WASD move, Tab/Shift+Tab panel, Enter/Space confirm, T move/cancel,
+  R drop, Shift sort, Esc/P close; Space dash suppressed while overlay open. TV page mouse click-to-take
+  is covered in `new.js`.
+- **Held rearrange rules**: holding leaves item visible/ghosted at origin; placing on empty moves it;
+  placing matching stackable item with room merges (reports leftover); placing on occupied different
+  item swaps slots; pressing △ again or placing back at origin cancels/returns. Close/Options cancels
+  hold without dropping. Sorting while holding cancels held then sorts. Dropping while holding drops
+  origin item and clears held.
+- **Drop to ground + pickup**: `inventoryDropItem` pushes `G.pickups` entry `{type:'item', item, life:240,
+  noCollect:true}` at `inventoryDropSpot()` (tries 36 px around player facing/perp/back, fallback player
+  pos). `updatePickups` ignores item pickup while `noCollect`; clears it once player is >120 px away;
+  after arming, normal 90 px magnet + 26 px collect calls `addStackToInv(p.inv, item)`, removes pickup
+  when stack fits (or decrements remaining qty), floats `+ITEM ×N`; if backpack full floats `BACKPACK
+  FULL` (throttled hint) and leaves pickup. `drawPickups` renders item pickups with item glyph/color
+  and `ITEM_GLYPH` (`≡`-style ammo? actual `▥`, `✚`, `◒`, weapon short tags SMG/SG/AR) via text glyphs.
+- **Pause/map/disconnect integration**: `update()` intercepts `S.invOpen` after map check; map tap
+  while inventory open closes inventory then opens map (preserves old final regression flow of F search
+  → M opens map). `showScreen`, `resetRun`, `die`, `openMap`, `enterDisconnectPause` all close an open
+  inventory safely (silent for transitions); `showScreen` still clears menus; `resetRun` sets
+  `S.invWasPlaying=false` and hides overlay. Debug API now exposes `searchContainer` and
+  `closeInventory` in addition to prior map/world helpers.
+- **Controller/trim**: `public/controller.html` removed extra centre buttons and haptic tag;
+  `controller.css` removed `.mini.ps` etc. Visual verified `/tmp/opencode/controller-after.png`: one
+  Options button centered under touchpad, full pad still fits 844×390.
 
 ---
 
@@ -478,8 +534,9 @@ Done & verified (`/home/njbruto/.cache/zworldf-harness/final.js` 17/17 ×2, `new
   alert at 280 px; interior sight cones + contact rules; crouch-walking behind an unaware zombie
   shows `SILENT TAKEDOWN` and kills silently (+30); gunfire wakes the house; clearing a house gives
   `CLEARED` +75 and a med drop.
-- **Loot**: hold interact at fridges/drawers/shelves/cabinets/workbenches — food, ammo (needs a gun),
-  rare weapons in houses/stores; garages give ammo (rich), weapons and magazines.
+- **Loot**: hold interact at fridges/drawers/shelves/cabinets/workbenches — opens dual BACKPACK/CHEST
+  overlay; food, medkits, ammo, weapon crates per above; garages favour ammo/weapons. First open +5,
+  containers reopen while items remain; stacks/sort/swap/drop + ground pickup; mouse click-to-take.
 - **Minimap + fog of war**: top-left minimap, unexplored cells dark, walking reveals 380 px around
   you, approaching a building reveals its footprint/door/name (+15), interior floor plan view.
 - **Map overlay + waypoints**: M / phone M / touchpad tap / gamepad touchpad / `OPEN MAP` on home and
@@ -487,8 +544,9 @@ Done & verified (`/home/njbruto/.cache/zworldf-harness/final.js` 17/17 ×2, `new
   place (Enter/F/click/✕), remove (R/□/button), close (Esc/M/Options); waypoint shown fully only in
   explored areas (world diamond + edge arrow + metres), unexplored = grey `MARK`; clears on arrival
   (+25) or removal; opening mid-run pauses and closing resumes.
-- **Phone pad (round 2)**: classic DualSense layout only — L3 (press left stick) crouch toggle,
-  R3 (press right stick) interact hold, touchpad tap map; no extra buttons. Redesigned visuals:
+- **Phone pad (round 4)**: classic DualSense layout only — L3 (press left stick) crouch toggle,
+  R3 (press right stick) interact hold, touchpad tap map; Create/PS/haptics extras removed; no extra
+  buttons. Options is the single centre button. Redesigned visuals:
   layered shell, glowing light bar, glass touchpad mirror, tinted glossy face buttons, recessed
   D-pad, ringed sticks, speaker grille + wordmark, pressed/clicked/lit feedback.
 - **Outside zombie AI (round 2)**: calm idle/roam at random intervals, sight cone + LOS gated by
@@ -525,7 +583,8 @@ Done & verified (`/home/njbruto/.cache/zworldf-harness/final.js` 17/17 ×2, `new
 - **Quit/reload**: pause → QUIT TO MENU, death → MENU; reload mid-run (even with phone connected)
   returns to home, not to a paused game.
 - DualSense-style pad + all pad actions (stick, D-pad, R-stick aim/fire, R2, L1/R1/△, □, ○, Options,
-  Create haptics, PS fullscreen, touchpad mirror), keyboard/mouse and physical gamepad mappings.
+  touchpad mirror), keyboard/mouse and physical gamepad mappings. Dual-inventory overlay actions
+  covered by new.js (phone/mouse) + final.js (F open → map).
 - Game loop: movement, shooting, pickups, zombie kill → drops, wave clear → intermission → next wave.
 - Hot reload verified (touch under `public/` → SSE `data: reload`).
 - `README.md` and this file updated.

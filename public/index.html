@@ -150,7 +150,7 @@
     <p class="start-msg" id="start-msg">Device verified — press ✕ on the controller to begin</p>
     <button id="start-btn" class="big-btn" type="button">START</button>
     <div class="nav-hint">✕ / ENTER — START · OPTIONS — BACK</div>
-    <div class="keys">PAD&nbsp;&nbsp;L-stick / D-pad move · R-stick aim &amp; fire · R2 fire · L2 or ○ dash · □ reload · L1 / R1 or △ swap weapon · ✕ start · ≡ pause · press R-stick (R3) interact (hold) · press L-stick (L3) crouch · touchpad tap map · Q toggle QR<br>KEYS&nbsp;&nbsp;WASD move · mouse aim &amp; fire · R reload · SPACE dash · TAB / 1-4 weapon · F interact (hold) · C crouch · M map · P pause · ENTER start</div>
+    <div class="keys">PAD&nbsp;&nbsp;L-stick / D-pad move · R-stick aim &amp; fire · R2 fire · L2 or ○ dash · □ reload · L1 / R1 or △ swap weapon · ✕ start · ≡ pause · press R-stick (R3) interact (hold) · press L-stick (L3) crouch · touchpad tap map · Q toggle QR<br>KEYS&nbsp;&nbsp;WASD move · mouse aim &amp; fire · R reload · SPACE dash · TAB / 1-4 weapon · T next weapon · F interact (hold) · C crouch · M map · P pause · ENTER start · at a chest: ARROWS move · TAB bag · ENTER take/use · T move · R drop · SHIFT sort · ESC close · click chest item to take</div>
   </div>
 
   <!-- ============================================================ DEAD -->
@@ -216,7 +216,11 @@
         </section>
         <section>
           <h4>SEARCH THE CITY</h4>
-          <p>Every building has a lit door. Hold interact to step inside: interiors are tighter, louder places with loot crates, a few sleepwalking zombies and a <b>+75</b> clear bonus. The map fills in as you explore; streets are always charted.</p>
+          <p>Every building has a lit door. Hold interact to step inside: interiors are tighter, louder places with loot containers, a few sleepwalking zombies and a <b>+75</b> clear bonus. The map fills in as you explore; streets are always charted.</p>
+        </section>
+        <section>
+          <h4>SEARCH &amp; INVENTORY</h4>
+          <p>Hold interact (F / R3) at a fridge, drawer, shelf, cabinet or workbench to open your <b>BACKPACK</b> beside the <b>CHEST</b>. D-pad moves · L1/R1 switches bag · ✕ takes from the chest, uses a backpack item, or places/swaps a moving item · △ picks an item up to rearrange or swap · □ drops it on the ground · ○ sorts the current bag · Options closes. Containers can be reopened while items remain. Medkits and food are used from the backpack; ammo boxes need an owned gun; weapon crates unlock a gun and ammo.</p>
         </section>
         <section>
           <h4>COMBAT &amp; COMBOS</h4>
@@ -228,7 +232,7 @@
         </section>
         <section>
           <h4>PHONE PAD</h4>
-          <p>Left stick / D-pad move · right stick aim, push to fire · R2 fire · L2 / ○ dash · □ reload · L1 / R1 / △ cycle weapon · R3 hold interact · click L3 crouch · tap touchpad map · Options pause / back · ✕ confirm.</p>
+          <p>Left stick / D-pad move · right stick aim, push to fire · R2 fire · L2 / ○ dash · □ reload · L1 / R1 / △ cycle weapon · R3 hold interact · click L3 crouch · tap touchpad map · Options pause / back · ✕ confirm. In a chest, those same buttons take/use/place (✕), move (△), drop (□), sort (○) and switch bags (L1/R1).</p>
         </section>
         <section>
           <h4>KEYBOARD &amp; MOUSE</h4>
@@ -262,6 +266,42 @@
     <div class="map-actions">
       <button id="map-remove" class="ghost-btn" type="button">REMOVE WAYPOINT</button>
       <button id="map-close" class="big-btn" type="button">CLOSE</button>
+    </div>
+  </div>
+
+  <!-- ============================================================ SEARCH / INVENTORY -->
+  <div id="inv" class="overlay hidden">
+    <div class="inv-panel">
+      <div class="inv-head">
+        <div class="inv-title-wrap">
+          <div class="panel-title">SEARCHING <span id="inv-chest-name">CHEST</span></div>
+          <div class="inv-sub" id="inv-sub">GAME PAUSED WHILE YOU SEARCH</div>
+        </div>
+        <div class="inv-toast" id="inv-toast" aria-live="polite"></div>
+      </div>
+      <div class="inv-cols">
+        <section class="inv-side">
+          <header>
+            <span class="inv-side-title">BACKPACK</span>
+            <b class="inv-cap" id="inv-player-cap">0 / 12</b>
+          </header>
+          <div class="inv-grid" id="inv-player-grid" aria-label="Backpack"></div>
+          <div class="inv-loadout" id="inv-loadout"></div>
+        </section>
+        <section class="inv-side chest">
+          <header>
+            <span class="inv-side-title">CHEST</span>
+            <b class="inv-cap" id="inv-chest-cap">0 / 12</b>
+          </header>
+          <div class="inv-grid" id="inv-chest-grid" aria-label="Chest contents"></div>
+          <div class="inv-chest-note" id="inv-chest-note">TAKE WHAT YOU NEED — LEAVE THE REST</div>
+        </section>
+      </div>
+      <div class="inv-detail" id="inv-detail"></div>
+      <div class="inv-hints">
+        <div>D-PAD / STICK — MOVE · L1 / R1 — SWITCH BAG · ✕ — TAKE / USE / PLACE · △ — MOVE · □ — DROP · ○ — SORT · OPTIONS — CLOSE</div>
+        <div class="inv-keys">KEYS: ARROWS MOVE · TAB SWITCH · ENTER CONFIRM · T MOVE · R DROP · SHIFT SORT · ESC CLOSE · CLICK CHEST ITEM TO TAKE</div>
+      </div>
     </div>
   </div>
 
